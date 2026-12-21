@@ -1,0 +1,22 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #121110;
+  color: #f4f2ef;
+}
+
+main {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.5rem;
+}
+
+strong[data-status="connected"] {
+  color: #ff8a1f;
+}
+
+strong[data-status="unreachable"] {
+  color: #e5484d;
+}
