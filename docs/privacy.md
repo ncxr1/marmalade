@@ -27,7 +27,7 @@ Encrypting the database with a key in your keyring protects your data if someone
 
 ## Status
 
-These are the rules the project is being built to. At this point the app is a skeleton with no database and no network calls. The encrypted database and the model features are planned, and this page is updated as they land.
+These are the rules the project is being built to. Today the app saves your conversations in a local SQLite file (`~/.local/share/marmalade/marmalade.db`, readable only by your user) that is **not yet encrypted**. Encryption lands with the encrypted database card, so until then don't put real account numbers or balances in chats. The app makes no network calls of its own. This page is updated as features land.
 
 ## Found a problem?
 

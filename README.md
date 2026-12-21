@@ -4,7 +4,7 @@
 
 An AI chat app with a finance harness, for personal finance and investment research. It runs on your own computer, with a local model, and your financial data stays on your machine.
 
-> **Status: early development.** Right now the app starts and shows that its frontend can reach its backend. Chat, engines, the encrypted database and the finance tools are planned and not built yet. See [what's built and what isn't](#status).
+> **Status: early development.** You can chat with a local model and your conversations are saved. The engine manager, the encrypted database and the finance tools are planned and not built yet. See [what's built and what isn't](#status).
 
 ## What it will do
 
@@ -26,7 +26,7 @@ cd marmalade
 ./start
 ```
 
-Then open <http://127.0.0.1:8000>. You should see the logo and "Backend: connected". Ctrl+C stops it.
+Then open <http://127.0.0.1:8000>. Until the engine manager exists, start the model yourself in another terminal with `./engine` (see the script for what it expects). Ctrl+C stops either one.
 
 | Command | What it does |
 | --- | --- |
@@ -41,8 +41,8 @@ Then open <http://127.0.0.1:8000>. You should see the logo and "Backend: connect
 | Piece | State |
 | --- | --- |
 | Backend (FastAPI) and frontend (React) skeleton | Built |
+| Streaming chat and saved conversations | Built (saved in a plain, not yet encrypted, local file) |
 | Local checks (`./check`) and commit hook | Built |
-| Streaming chat and saved conversations | Planned |
 | Engine manager (llama.cpp, Strata) | Planned |
 | Encrypted database | Planned |
 | File import (OFX, QFX, CSV) | Planned |

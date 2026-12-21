@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Temporary: start the local llama.cpp engine by hand on http://127.0.0.1:8081.
+# The engine manager (MAR-17) will replace this.
+set -euo pipefail
+BASE="$HOME/.local/share/marmalade"
+CUDA="$BASE/engines/llama.cpp/cuda"
+export LD_LIBRARY_PATH="$CUDA/cudart-llama-b13584-bin-ubuntu-cuda-13.5-x64:$CUDA/llama-b13584"
+exec "$CUDA/llama-b13584/llama-server" \
+  -m "${MARMALADE_MODEL:-$BASE/models/granite-4.0-micro-Q4_K_M.gguf}" \
+  --host 127.0.0.1 --port 8081 -ngl 99 -c 8192 --jinja
