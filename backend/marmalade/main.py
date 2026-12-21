@@ -4,7 +4,10 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from marmalade.chat import router as chat_router
+
 app = FastAPI(title="Marmalade")
+app.include_router(chat_router)
 
 
 @app.get("/api/health")

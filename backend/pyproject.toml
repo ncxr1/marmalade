@@ -5,6 +5,7 @@ description = "Local-first AI chat for personal finance and investment research"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.4",
+    "httpx2>=2.18.1",
     "uvicorn>=0.58.0",
 ]
 
