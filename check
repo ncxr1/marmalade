@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Run every local check. `./check --quick` skips the slower type check and tests (used by the commit hook).
+# `./check --install-hooks` turns on the commit hook for this clone.
+set -uo pipefail
+cd "$(dirname "$0")"
+export PATH="$HOME/.local/bin:$PATH"
+
+if [ "${1:-}" = "--install-hooks" ]; then
+  git config core.hooksPath .githooks
+  echo "Commit hook installed."
+  exit 0
+fi
+
+quick=0
+[ "${1:-}" = "--quick" ] && quick=1
+
+failed=()
+step() { # step "name" dir command...
+  local name=$1 dir=$2
+  shift 2
+  printf '\n== %s\n' "$name"
+  if (cd "$dir" && "$@"); then
+    echo "   ok"
+  else
+    echo "   FAILED: $name"
+    failed+=("$name")
+  fi
+}
+
+(cd frontend && pnpm install --frozen-lockfile --silent)
+
+step "ruff lint"       backend  uv run ruff check .
+step "ruff format"     backend  uv run ruff format --check .
+step "eslint"          frontend pnpm --silent lint
+step "tsc (frontend)"  frontend pnpm --silent typecheck
+if [ "$quick" -eq 0 ]; then
+  step "pyright"       backend  uv run pyright
+  step "pytest"        backend  uv run pytest -q
+  step "vitest"        frontend pnpm --silent test
+fi
+
+echo
+if [ ${#failed[@]} -eq 0 ]; then
+  echo "All checks passed."
+else
+  echo "Failed: ${failed[*]}"
+  exit 1
+fi
