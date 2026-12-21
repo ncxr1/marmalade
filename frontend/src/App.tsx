@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useState } from "react";
 
-type Status = "checking" | "connected" | "unreachable";
+import { type Status, statusFromHealth } from "./health";
 
 export function App() {
   const [status, setStatus] = useState<Status>("checking");
@@ -9,7 +9,7 @@ export function App() {
   useEffect(() => {
     fetch("/api/health")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: { status: string }) => setStatus(d.status === "ok" ? "connected" : "unreachable"))
+      .then((body: unknown) => setStatus(statusFromHealth(body)))
       .catch(() => setStatus("unreachable"));
   }, []);
 
