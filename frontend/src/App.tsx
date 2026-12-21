@@ -1,25 +1,72 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { type Status, statusFromHealth } from "./health";
+import {
+  createConversation,
+  deleteConversation,
+  isEngineOnline,
+  listConversations,
+  renameConversation,
+} from "./api";
+import type { Conversation } from "./api";
+import { ChatView } from "./ChatView";
+import { Sidebar } from "./Sidebar";
 
 export function App() {
-  const [status, setStatus] = useState<Status>("checking");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [engineOnline, setEngineOnline] = useState(false);
 
-  useEffect(() => {
-    fetch("/api/health")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((body: unknown) => setStatus(statusFromHealth(body)))
-      .catch(() => setStatus("unreachable"));
+  const refresh = useCallback(async () => {
+    setConversations(await listConversations());
   }, []);
 
+  const startNew = useCallback(async () => {
+    const created = await createConversation();
+    await refresh();
+    setActiveId(created.id);
+  }, [refresh]);
+
+  useEffect(() => {
+    void (async () => {
+      const existing = await listConversations();
+      setConversations(existing);
+      if (existing.length > 0) setActiveId(existing[0].id);
+      else await startNew();
+    })();
+  }, [startNew]);
+
+  useEffect(() => {
+    const check = () => void isEngineOnline().then(setEngineOnline);
+    check();
+    const timer = setInterval(check, 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  async function remove(id: string) {
+    await deleteConversation(id);
+    const remaining = await listConversations();
+    setConversations(remaining);
+    if (id === activeId) {
+      if (remaining.length > 0) setActiveId(remaining[0].id);
+      else await startNew();
+    }
+  }
+
   return (
-    <main>
-      <img src="/logo.svg" alt="Marmalade" width={96} height={96} />
-      <h1>Marmalade</h1>
-      <p>
-        Backend: <strong data-status={status}>{status}</strong>
-      </p>
-    </main>
+    <div className="app">
+      <Sidebar
+        conversations={conversations}
+        activeId={activeId}
+        engineOnline={engineOnline}
+        onSelect={setActiveId}
+        onNew={() => void startNew()}
+        onRename={(id, title) => void renameConversation(id, title).then(refresh)}
+        onDelete={(id) => void remove(id)}
+      />
+      {activeId && (
+        <ChatView key={activeId} conversationId={activeId} onChanged={() => void refresh()} />
+      )}
+    </div>
   );
 }

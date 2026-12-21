@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { parseSSE } from "./sse";
+
+export interface Conversation {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Message {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  reasoning: string;
+  created_at: string;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: Message[];
+}
+
+export interface Delta {
+  content: string;
+  reasoning: string;
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const listConversations = () => request<Conversation[]>("/api/conversations");
+export const createConversation = () =>
+  request<Conversation>("/api/conversations", { method: "POST" });
+export const getConversation = (id: string) =>
+  request<ConversationDetail>(`/api/conversations/${id}`);
+export const renameConversation = (id: string, title: string) =>
+  request<{ title: string }>(`/api/conversations/${id}`, json("PATCH", { title }));
+export const deleteConversation = (id: string) =>
+  request<void>(`/api/conversations/${id}`, { method: "DELETE" });
+
+export async function isEngineOnline(): Promise<boolean> {
+  try {
+    return (await request<{ online: boolean }>("/api/engine")).online;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Send a message and hand each piece of the reply to `onDelta` as it arrives.
+ * Resolves with an error message if the engine failed, or null on success.
+ * Rejects with an AbortError when `signal` is aborted (the stop button).
+ */
+export async function sendMessage(
+  conversationId: string,
+  content: string,
+  signal: AbortSignal,
+  onDelta: (delta: Delta) => void,
+): Promise<string | null> {
+  const response = await fetch(`/api/conversations/${conversationId}/messages`, {
+    ...json("POST", { content }),
+    signal,
+  });
+  if (!response.ok || !response.body) throw new Error(`${response.status} ${response.statusText}`);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let error: string | null = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const parsed = parseSSE(buffer + decoder.decode(value, { stream: true }));
+    buffer = parsed.rest;
+    for (const { event, data } of parsed.events) {
+      if (event === "delta") onDelta(data as Delta);
+      else if (event === "error") error = (data as { message: string }).message;
+    }
+  }
+  return error;
+}

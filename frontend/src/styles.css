@@ -1,22 +1,252 @@
+:root {
+  --bg: #121110;
+  --sidebar: #1a1817;
+  --text: #f4f2ef;
+  --dim: #9a948d;
+  --accent: #ff8a1f;
+  --button: #e5610b;
+  --line: #2a2725;
+  --bad: #e5484d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
-  background: #121110;
-  color: #f4f2ef;
+  background: var(--bg);
+  color: var(--text);
 }
 
-main {
-  min-height: 100vh;
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.app {
   display: grid;
-  place-content: center;
-  justify-items: center;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100vh;
+}
+
+/* sidebar */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 0.75rem;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  min-height: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
   gap: 0.5rem;
+  padding: 0 0.25rem;
 }
 
-strong[data-status="connected"] {
-  color: #ff8a1f;
+.sidebar .new {
+  background: var(--button);
+  border: 0;
+  border-radius: 8px;
+  padding: 0.55rem;
+  font-weight: 600;
 }
 
-strong[data-status="unreachable"] {
-  color: #e5484d;
+.sidebar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.sidebar li {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.sidebar li:hover,
+.sidebar li.active {
+  background: var(--line);
+}
+
+.sidebar li.active .title {
+  color: var(--accent);
+}
+
+.sidebar .title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0.5rem 0.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .actions {
+  display: none;
+  padding-right: 0.25rem;
+}
+
+.sidebar li:hover .actions,
+.sidebar li:focus-within .actions {
+  display: flex;
+}
+
+.sidebar .actions button {
+  background: none;
+  border: 0;
+  color: var(--dim);
+  padding: 0.25rem 0.4rem;
+}
+
+.sidebar .actions button:hover {
+  color: var(--text);
+}
+
+.sidebar li input {
+  flex: 1;
+  margin: 0.25rem;
+  padding: 0.3rem 0.4rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+.engine {
+  margin: 0;
+  padding: 0 0.25rem;
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+
+.engine[data-online="true"] {
+  color: var(--accent);
+}
+
+/* chat */
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: min(760px, 100%);
+  margin: 0 auto;
+}
+
+.empty {
+  margin: auto;
+  color: var(--dim);
+}
+
+.message {
+  max-width: 85%;
+}
+
+.message.user {
+  align-self: flex-end;
+  background: var(--line);
+  border-radius: 14px;
+  padding: 0.6rem 0.9rem;
+}
+
+.message p {
+  margin: 0;
+}
+
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.dim {
+  color: var(--dim);
+}
+
+.thinking {
+  margin-bottom: 0.5rem;
+  color: var(--dim);
+  font-size: 0.9rem;
+}
+
+.thinking summary {
+  cursor: pointer;
+}
+
+.thinking p {
+  margin-top: 0.4rem;
+  white-space: pre-wrap;
+  border-left: 2px solid var(--line);
+  padding-left: 0.75rem;
+}
+
+.error {
+  color: var(--bad);
+  margin: 0;
+}
+
+.composer {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 0.75rem 1rem 1.25rem;
+}
+
+.composer textarea {
+  flex: 1;
+  resize: none;
+  font: inherit;
+  color: var(--text);
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.7rem 0.9rem;
+}
+
+.composer textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.composer button {
+  background: var(--button);
+  border: 0;
+  border-radius: 12px;
+  padding: 0.7rem 1.2rem;
+  font-weight: 600;
+}
+
+.composer button.stop {
+  background: var(--line);
+}
+
+.composer button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
