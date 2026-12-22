@@ -4,17 +4,12 @@ import type { ReactNode } from "react";
 
 import type { Conversation } from "./api";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { SECTIONS } from "./settingsSections";
-import type { Section } from "./settingsSections";
 
 interface Props {
   conversations: Conversation[];
   activeId: string | null;
-  mode: "chat" | "settings";
-  section: Section;
-  onSection: (section: Section) => void;
+  settingsOpen: boolean;
   onSettings: () => void;
-  onBack: () => void;
   onSelect: (id: string) => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
@@ -60,25 +55,10 @@ const ICONS: Record<string, ReactNode> = {
       <path d="m10 10 3.5 3.5" />
     </>
   ),
-  back: <path d="M9.5 3 4.5 8l5 5M5 8h8" />,
   gear: (
     <>
       <path d="M13.34 6.67 L15.10 6.82 L15.10 9.18 L13.34 9.33 L12.71 10.84 L13.86 12.19 L12.19 13.86 L10.84 12.71 L9.33 13.34 L9.18 15.10 L6.82 15.10 L6.67 13.34 L5.16 12.71 L3.81 13.86 L2.14 12.19 L3.29 10.84 L2.66 9.33 L0.90 9.18 L0.90 6.82 L2.66 6.67 L3.29 5.16 L2.14 3.81 L3.81 2.14 L5.16 3.29 L6.67 2.66 L6.82 0.90 L9.18 0.90 L9.33 2.66 L10.84 3.29 L12.19 2.14 L13.86 3.81 L12.71 5.16Z" />
       <circle cx="8" cy="8" r="2.1" />
-    </>
-  ),
-  model: <path d="M8 2 13.5 5v6L8 14 2.5 11V5zM2.5 5 8 8l5.5-3M8 8v6" />,
-  engine: (
-    <>
-      <rect x="2.5" y="3" width="11" height="4" rx="1" />
-      <rect x="2.5" y="9" width="11" height="4" rx="1" />
-      <path d="M5 5h.01M5 11h.01" />
-    </>
-  ),
-  data: (
-    <>
-      <ellipse cx="8" cy="4" rx="5" ry="2" />
-      <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
     </>
   ),
 };
@@ -86,11 +66,8 @@ const ICONS: Record<string, ReactNode> = {
 export function Sidebar({
   conversations,
   activeId,
-  mode,
-  section,
-  onSection,
+  settingsOpen,
   onSettings,
-  onBack,
   onSelect,
   onNew,
   onRename,
@@ -116,29 +93,6 @@ export function Sidebar({
       <strong>Marmalade</strong>
     </div>
   );
-
-  if (mode === "settings") {
-    return (
-      <aside className="sidebar">
-        {brand}
-        <nav className="menu">
-          <button onClick={onBack}>
-            <Icon>{ICONS.back}</Icon>
-            Back to chat
-          </button>
-        </nav>
-        <h2 className="heading">Settings</h2>
-        <nav className="menu">
-          {SECTIONS.map(([id, label]) => (
-            <button key={id} className={id === section ? "active" : ""} onClick={() => onSection(id)}>
-              <Icon>{ICONS[id]}</Icon>
-              {label}
-            </button>
-          ))}
-        </nav>
-      </aside>
-    );
-  }
 
   return (
     <aside className="sidebar">
@@ -172,7 +126,7 @@ export function Sidebar({
             }}
           />
         )}
-        <button onClick={onSettings}>
+        <button className={settingsOpen ? "active" : ""} onClick={onSettings}>
           <Icon>{ICONS.gear}</Icon>
           Settings
         </button>
@@ -183,7 +137,7 @@ export function Sidebar({
             <h2>{label}</h2>
             <ul>
               {items.map((c) => (
-                <li key={c.id} className={c.id === activeId ? "active" : ""}>
+                <li key={c.id} className={c.id === activeId && !settingsOpen ? "active" : ""}>
                   {editing === c.id ? (
                     <input
                       autoFocus

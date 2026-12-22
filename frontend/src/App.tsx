@@ -24,7 +24,7 @@ export function App() {
     error: null,
   });
   const [page, setPage] = useState<"chat" | "settings">("chat");
-  const [section, setSection] = useState<Section>("model");
+  const [section, setSection] = useState<Section>("general");
 
   const refresh = useCallback(async () => {
     setConversations(await listConversations());
@@ -70,11 +70,8 @@ export function App() {
       <Sidebar
         conversations={conversations}
         activeId={activeId}
-        mode={page}
-        section={section}
-        onSection={setSection}
+        settingsOpen={page === "settings"}
         onSettings={() => setPage("settings")}
-        onBack={() => setPage("chat")}
         onSelect={(id) => {
           setActiveId(id);
           setPage("chat");
@@ -84,7 +81,12 @@ export function App() {
         onDelete={(id) => void remove(id)}
       />
       {page === "settings" && (
-        <SettingsPage section={section} engine={engine} onEngineChanged={checkEngine} />
+        <SettingsPage
+          section={section}
+          onSection={setSection}
+          engine={engine}
+          onEngineChanged={checkEngine}
+        />
       )}
       {page === "chat" && activeId && (
         <ChatView
@@ -95,7 +97,7 @@ export function App() {
           onChanged={() => void refresh()}
           onEngineChanged={checkEngine}
           onSettings={() => {
-            setSection("engine");
+            setSection("llama.cpp");
             setPage("settings");
           }}
         />
