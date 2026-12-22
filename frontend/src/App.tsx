@@ -10,12 +10,14 @@ import {
 } from "./api";
 import type { Conversation } from "./api";
 import { ChatView } from "./ChatView";
+import { SettingsPage } from "./SettingsPage";
 import { Sidebar } from "./Sidebar";
 
 export function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [engineOnline, setEngineOnline] = useState(false);
+  const [page, setPage] = useState<"chat" | "settings">("chat");
 
   const refresh = useCallback(async () => {
     setConversations(await listConversations());
@@ -25,6 +27,7 @@ export function App() {
     const created = await createConversation();
     await refresh();
     setActiveId(created.id);
+    setPage("chat");
   }, [refresh]);
 
   useEffect(() => {
@@ -57,13 +60,19 @@ export function App() {
     <div className="app">
       <Sidebar
         conversations={conversations}
-        activeId={activeId}
-        onSelect={setActiveId}
+        activeId={page === "chat" ? activeId : null}
+        settingsOpen={page === "settings"}
+        onSettings={() => setPage("settings")}
+        onSelect={(id) => {
+          setActiveId(id);
+          setPage("chat");
+        }}
         onNew={() => void startNew()}
         onRename={(id, title) => void renameConversation(id, title).then(refresh)}
         onDelete={(id) => void remove(id)}
       />
-      {activeId && (
+      {page === "settings" && <SettingsPage engineOnline={engineOnline} />}
+      {page === "chat" && activeId && (
         <ChatView
           key={activeId}
           conversationId={activeId}

@@ -47,6 +47,23 @@ export const renameConversation = (id: string, title: string) =>
 export const deleteConversation = (id: string) =>
   request<void>(`/api/conversations/${id}`, { method: "DELETE" });
 
+export interface Settings {
+  temperature: number;
+  thinking: boolean;
+  system_prompt: string;
+  engine_url: string;
+}
+
+export interface SettingsView {
+  settings: Settings;
+  defaults: Settings;
+  data_dir: string;
+}
+
+export const getSettings = () => request<SettingsView>("/api/settings");
+export const saveSettings = (settings: Settings) =>
+  request<SettingsView>("/api/settings", json("PUT", settings));
+
 export async function isEngineOnline(): Promise<boolean> {
   try {
     return (await request<{ online: boolean }>("/api/engine")).online;

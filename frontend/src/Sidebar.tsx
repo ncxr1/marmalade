@@ -7,6 +7,8 @@ import { ConfirmDialog } from "./ConfirmDialog";
 interface Props {
   conversations: Conversation[];
   activeId: string | null;
+  settingsOpen: boolean;
+  onSettings: () => void;
   onSelect: (id: string) => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
@@ -37,6 +39,8 @@ function group(conversations: Conversation[]): [string, Conversation[]][] {
 export function Sidebar({
   conversations,
   activeId,
+  settingsOpen,
+  onSettings,
   onSelect,
   onNew,
   onRename,
@@ -136,6 +140,19 @@ export function Sidebar({
           </section>
         ))}
       </nav>
+      <button className={settingsOpen ? "settings-link active" : "settings-link"} onClick={onSettings}>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <path
+            d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </svg>
+        Settings
+      </button>
       {deleting && (
         <ConfirmDialog
           title="Delete chat?"

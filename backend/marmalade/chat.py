@@ -11,16 +11,11 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from marmalade import store
+from marmalade import settings, store
 from marmalade.db import connect
 from marmalade.engine import EngineError, is_online, stream_chat
 
 router = APIRouter(prefix="/api")
-
-SYSTEM_PROMPT = (
-    "You are Marmalade, a private assistant for personal finance and investment research. "
-    "Everything runs on the user's own computer. Be clear and concise."
-)
 
 
 class NewMessage(BaseModel):
@@ -95,7 +90,9 @@ async def reply_events(conversation_id: str, history: list[dict[str, str]]) -> A
     reasoning = ""
     saved = False
     try:
-        async for delta in stream_chat([{"role": "system", "content": SYSTEM_PROMPT}, *history]):
+        async for delta in stream_chat(
+            [{"role": "system", "content": settings.load().system_prompt}, *history]
+        ):
             content += delta.content
             reasoning += delta.reasoning
             yield _sse("delta", {"content": delta.content, "reasoning": delta.reasoning})

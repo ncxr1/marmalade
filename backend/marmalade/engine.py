@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx2
 
-from marmalade.config import engine_url, temperature, thinking_enabled
+from marmalade import settings
 
 
 class EngineError(Exception):
@@ -36,17 +36,18 @@ def parse_chunk(data: str) -> Delta | None:
 
 
 async def stream_chat(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
+    current = settings.load()
     timeout = httpx2.Timeout(connect=5, read=600, write=30, pool=5)
     try:
         async with httpx2.AsyncClient(timeout=timeout) as client:
             async with client.stream(
                 "POST",
-                f"{engine_url()}/chat/completions",
+                f"{current.engine_url}/chat/completions",
                 json={
                     "messages": messages,
                     "stream": True,
-                    "temperature": temperature(),
-                    "chat_template_kwargs": {"enable_thinking": thinking_enabled()},
+                    "temperature": current.temperature,
+                    "chat_template_kwargs": {"enable_thinking": current.thinking},
                 },
             ) as response:
                 if response.status_code != 200:
@@ -62,13 +63,15 @@ async def stream_chat(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
                     if delta is not None:
                         yield delta
     except httpx2.HTTPError as error:
-        raise EngineError(f"Can't reach the engine at {engine_url()}. Is it running?") from error
+        raise EngineError(
+            f"Can't reach the engine at {current.engine_url}. Is it running?"
+        ) from error
 
 
 async def is_online() -> bool:
     try:
         async with httpx2.AsyncClient(timeout=httpx2.Timeout(2)) as client:
-            response = await client.get(f"{engine_url()}/models")
+            response = await client.get(f"{settings.load().engine_url}/models")
         return response.status_code == 200
     except httpx2.HTTPError:
         return False
