@@ -739,7 +739,9 @@ input:focus-visible {
 }
 
 .row textarea {
-  resize: vertical;
+  resize: none;
+  field-sizing: content;
+  min-height: 5.5rem;
   line-height: 1.5;
 }
 
