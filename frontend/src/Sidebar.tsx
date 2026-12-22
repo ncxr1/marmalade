@@ -39,6 +39,7 @@ export function Sidebar({
       <button className="new" onClick={onNew}>
         + New chat
       </button>
+      <p className="label">Chats</p>
       <ul>
         {conversations.map((c) => (
           <li key={c.id} className={c.id === activeId ? "active" : ""}>

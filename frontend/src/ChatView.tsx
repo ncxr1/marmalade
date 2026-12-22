@@ -10,6 +10,12 @@ interface Props {
   onChanged: () => void;
 }
 
+const SUGGESTIONS = [
+  "What is an emergency fund?",
+  "Explain how an index fund works",
+  "Help me plan a monthly budget",
+];
+
 const localMessage = (role: Message["role"], content: string, reasoning = ""): Message => ({
   id: -Date.now() - Math.random(),
   role,
@@ -110,37 +116,73 @@ export function ChatView({ conversationId, onChanged }: Props) {
 
   return (
     <section className="chat">
-      <div className="messages">
-        {messages.length === 0 && !streaming && (
-          <p className="empty">Ask something about your money.</p>
-        )}
-        {messages.map((m) => (
-          <MessageBubble key={m.id} role={m.role} content={m.content} reasoning={m.reasoning} />
-        ))}
-        {draft && <MessageBubble role="assistant" live {...draft} />}
-        {error && <p className="error">{error}</p>}
-        <div ref={bottom} />
+      <div className="scroller">
+        <div className="thread">
+          {messages.length === 0 && !streaming && (
+            <div className="empty">
+              <img src="/logo.svg" alt="" />
+              <h1>What do you want to look into?</h1>
+              <p className="hint">Private, and running on your computer.</p>
+              <div className="suggestions">
+                {SUGGESTIONS.map((text) => (
+                  <button key={text} type="button" onClick={() => setInput(text)}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {messages.map((m) => (
+            <MessageBubble key={m.id} role={m.role} content={m.content} reasoning={m.reasoning} />
+          ))}
+          {draft && <MessageBubble role="assistant" live {...draft} />}
+          {error && <p className="error">{error}</p>}
+          <div ref={bottom} />
+        </div>
       </div>
-      <form
-        className="composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (streaming) controller.current?.abort();
-          else void send();
-        }}
-      >
-        <textarea
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder="Message Marmalade"
-          rows={2}
-          autoFocus
-        />
-        <button type="submit" className={streaming ? "stop" : ""} disabled={!streaming && !input.trim()}>
-          {streaming ? "Stop" : "Send"}
-        </button>
-      </form>
+      <div className="composer-wrap">
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (streaming) controller.current?.abort();
+            else void send();
+          }}
+        >
+          <textarea
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="Message Marmalade"
+            rows={1}
+            autoFocus
+          />
+          <button
+            type="submit"
+            className={streaming ? "stop" : ""}
+            aria-label={streaming ? "Stop" : "Send"}
+            disabled={!streaming && !input.trim()}
+          >
+            {streaming ? (
+              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                <rect width="14" height="14" rx="3" fill="currentColor" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                <path
+                  d="M9 14V4M4.5 8.5 9 4l4.5 4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
+          </button>
+        </form>
+        <p className="footnote">Enter to send, Shift+Enter for a new line.</p>
+      </div>
     </section>
   );
 }
