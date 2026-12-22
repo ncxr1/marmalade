@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useState } from "react";
 
-import { getSettings, saveSettings } from "./api";
-import type { EngineStatus, Settings, SettingsView } from "./api";
+import { getSettings, listEngines, saveSettings, startEngine, stopEngine } from "./api";
+import type { EngineList, EngineStatus, Settings, SettingsView } from "./api";
 import { SECTIONS } from "./settingsSections";
 import type { Section } from "./settingsSections";
 
 interface Props {
   section: Section;
   engine: EngineStatus;
+  onEngineChanged: () => void;
 }
 
-export function SettingsPage({ section, engine }: Props) {
+const gigabytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+export function SettingsPage({ section, engine, onEngineChanged }: Props) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [failed, setFailed] = useState(false);
+  const [list, setList] = useState<EngineList | null>(null);
+  const [pick, setPick] = useState<{ engine: string; model: string; device: "gpu" | "cpu" } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     getSettings()
@@ -25,6 +32,31 @@ export function SettingsPage({ section, engine }: Props) {
       })
       .catch(() => setFailed(true));
   }, []);
+
+  useEffect(() => {
+    if (section !== "engine") return;
+    void listEngines().then((loaded) => {
+      setList(loaded);
+      setPick((current) => {
+        if (current) return current;
+        const model = loaded.models.find((m) => m.file === loaded.model_file) ?? loaded.models[0];
+        return { engine: loaded.engine, model: model?.file ?? "", device: loaded.device };
+      });
+    });
+  }, [section, engine.state]);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await action();
+      onEngineChanged();
+    } catch (caught) {
+      setProblem(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const title = SECTIONS.find(([id]) => id === section)?.[1] ?? "Settings";
 
@@ -129,21 +161,110 @@ export function SettingsPage({ section, engine }: Props) {
             </>
           )}
 
-          {section === "engine" && (
+          {section === "engine" && list && pick && (
             <>
               <div className="row">
                 <div className="label">
                   <strong>Status</strong>
-                  <span>{engine.online ? (engine.model ?? "Running") : "Nothing is answering at this address."}</span>
+                  <span>
+                    {engine.state === "running" && (engine.model ?? "Running")}
+                    {engine.state === "loading" && "Loading the model, this takes a few seconds."}
+                    {engine.state === "stopped" && "No engine is running."}
+                    {engine.state === "failed" && (engine.error ?? "The engine stopped.")}
+                  </span>
                 </div>
-                <span className={engine.online ? "pill good" : "pill bad"}>
-                  {engine.online ? "Running" : "Not reachable"}
+                <span className={`pill ${engine.state}`}>
+                  {{ running: "Running", loading: "Loading", stopped: "Stopped", failed: "Failed" }[engine.state]}
                 </span>
               </div>
               <div className="row">
                 <div className="label">
+                  <strong>Engine</strong>
+                  <span>Only one runs at a time. Starting one stops the other.</span>
+                </div>
+                <div className="segmented">
+                  {list.engines.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={pick.engine === option.id ? "on" : ""}
+                      disabled={!option.ready}
+                      title={option.note ?? undefined}
+                      onClick={() => setPick({ ...pick, engine: option.id })}
+                    >
+                      {option.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {list.engines.filter((option) => !option.ready).map((option) => (
+                <p className="aside" key={option.id}>
+                  {option.name}: {option.note}
+                </p>
+              ))}
+              <div className="row">
+                <div className="label">
+                  <strong>Run on</strong>
+                  <span>The graphics card is much faster. The CPU works if a model is too big for it.</span>
+                </div>
+                <div className="segmented">
+                  {(["gpu", "cpu"] as const).map((device) => (
+                    <button
+                      key={device}
+                      type="button"
+                      className={pick.device === device ? "on" : ""}
+                      onClick={() => setPick({ ...pick, device })}
+                    >
+                      {device === "gpu" ? "Graphics card" : "CPU"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <h3 className="subhead">Models</h3>
+              {problem && <p className="problem-line">{problem}</p>}
+              {list.models.length === 0 && (
+                <p className="aside">No model files found in your models folder.</p>
+              )}
+              <ul className="models">
+                {list.models.map((model) => {
+                  const live = list.managed && engine.state !== "stopped" && engine.model === model.name;
+                  return (
+                    <li key={model.file} className={live ? "live" : ""}>
+                      <div className="info">
+                        <strong>{model.name}</strong>
+                        <span>
+                          {gigabytes(model.size)}
+                          {live && engine.state === "loading" && " · Loading…"}
+                          {live && engine.state === "running" && " · Running"}
+                        </span>
+                      </div>
+                      {live ? (
+                        <button
+                          type="button"
+                          className="ghost-button"
+                          disabled={busy}
+                          onClick={() => void run(stopEngine)}
+                        >
+                          Stop
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="save"
+                          disabled={busy}
+                          onClick={() => void run(() => startEngine(pick.engine, model.file, pick.device))}
+                        >
+                          Start
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="row">
+                <div className="label">
                   <strong>Engine address</strong>
-                  <span>Where llama.cpp or Strata is listening.</span>
+                  <span>Where the engine listens. Change only if you know you need to.</span>
                 </div>
                 <input
                   className="control text"
@@ -151,6 +272,17 @@ export function SettingsPage({ section, engine }: Props) {
                   onChange={(event) => update({ engine_url: event.target.value })}
                   spellCheck={false}
                 />
+              </div>
+              <div className="savebar">
+                {state === "saved" && !changed && <span className="note">Saved</span>}
+                <button
+                  type="button"
+                  className="save"
+                  disabled={!changed || state === "saving"}
+                  onClick={() => void save()}
+                >
+                  Save address
+                </button>
               </div>
             </>
           )}
@@ -165,7 +297,7 @@ export function SettingsPage({ section, engine }: Props) {
             </div>
           )}
 
-          {section !== "data" && (
+          {section === "model" && (
             <div className="savebar">
               {state === "saved" && !changed && <span className="note">Saved</span>}
               {state === "error" && <span className="note bad">Could not save. Check the values.</span>}

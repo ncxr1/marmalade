@@ -3,7 +3,7 @@
 
 import json
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, ValidationError
@@ -28,6 +28,9 @@ class Settings(BaseModel):
     engine_url: Annotated[str, Field(pattern=r"^https?://\S+$")] = Field(
         default_factory=config.engine_url
     )
+    engine: Literal["llama.cpp", "strata"] = "llama.cpp"
+    model_file: str | None = None
+    device: Literal["gpu", "cpu"] = "gpu"
 
 
 def _path() -> str:

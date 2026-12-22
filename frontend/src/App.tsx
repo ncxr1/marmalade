@@ -17,7 +17,12 @@ import { Sidebar } from "./Sidebar";
 export function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [engine, setEngine] = useState<EngineStatus>({ online: false, model: null });
+  const [engine, setEngine] = useState<EngineStatus>({
+    online: false,
+    model: null,
+    state: "stopped",
+    error: null,
+  });
   const [page, setPage] = useState<"chat" | "settings">("chat");
   const [section, setSection] = useState<Section>("model");
 
@@ -41,12 +46,14 @@ export function App() {
     })();
   }, [startNew]);
 
+  const checkEngine = useCallback(() => void getEngine().then(setEngine), []);
+
   useEffect(() => {
-    const check = () => void getEngine().then(setEngine);
-    check();
-    const timer = setInterval(check, 5000);
+    checkEngine();
+    // Look more often while a model is loading.
+    const timer = setInterval(checkEngine, engine.state === "loading" ? 1000 : 5000);
     return () => clearInterval(timer);
-  }, []);
+  }, [checkEngine, engine.state]);
 
   async function remove(id: string) {
     await deleteConversation(id);
@@ -76,7 +83,9 @@ export function App() {
         onRename={(id, title) => void renameConversation(id, title).then(refresh)}
         onDelete={(id) => void remove(id)}
       />
-      {page === "settings" && <SettingsPage section={section} engine={engine} />}
+      {page === "settings" && (
+        <SettingsPage section={section} engine={engine} onEngineChanged={checkEngine} />
+      )}
       {page === "chat" && activeId && (
         <ChatView
           key={activeId}
@@ -84,6 +93,11 @@ export function App() {
           engine={engine}
           title={conversations.find((c) => c.id === activeId)?.title ?? "New chat"}
           onChanged={() => void refresh()}
+          onEngineChanged={checkEngine}
+          onSettings={() => {
+            setSection("engine");
+            setPage("settings");
+          }}
         />
       )}
     </div>

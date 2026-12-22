@@ -1,14 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from marmalade import engines
 from marmalade.chat import router as chat_router
+from marmalade.engine_routes import router as engine_router
 from marmalade.settings import router as settings_router
 
-app = FastAPI(title="Marmalade")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+    yield
+    engines.stop()  # an engine Marmalade started goes away with Marmalade
+
+
+app = FastAPI(title="Marmalade", lifespan=lifespan)
 app.include_router(chat_router)
+app.include_router(engine_router)
 app.include_router(settings_router)
 
 

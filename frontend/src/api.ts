@@ -67,15 +67,59 @@ export const saveSettings = (settings: Settings) =>
 export interface EngineStatus {
   online: boolean;
   model: string | null;
+  state: "running" | "loading" | "stopped" | "failed";
+  error: string | null;
 }
 
 export async function getEngine(): Promise<EngineStatus> {
   try {
     return await request<EngineStatus>("/api/engine");
   } catch {
-    return { online: false, model: null };
+    return { online: false, model: null, state: "stopped", error: null };
   }
 }
+
+export interface EngineOption {
+  id: string;
+  name: string;
+  ready: boolean;
+  note: string | null;
+}
+
+export interface ModelOption {
+  file: string;
+  name: string;
+  size: number;
+}
+
+export interface EngineList {
+  engines: EngineOption[];
+  models: ModelOption[];
+  engine: string;
+  model_file: string | null;
+  device: "gpu" | "cpu";
+  managed: boolean;
+}
+
+export const listEngines = () => request<EngineList>("/api/engines");
+
+/** POST that turns the server's error message into a thrown Error. */
+async function act(url: string, body?: unknown): Promise<void> {
+  const response = await fetch(url, body === undefined ? { method: "POST" } : json("POST", body));
+  if (response.ok) return;
+  let message = `${response.status} ${response.statusText}`;
+  try {
+    const detail = ((await response.json()) as { detail?: unknown }).detail;
+    if (typeof detail === "string") message = detail;
+  } catch {
+    // keep the status line
+  }
+  throw new Error(message);
+}
+
+export const startEngine = (engine: string, model_file: string, device: "gpu" | "cpu") =>
+  act("/api/engine/start", { engine, model_file, device });
+export const stopEngine = () => act("/api/engine/stop");
 
 /**
  * Send a message and hand each piece of the reply to `onDelta` as it arrives.

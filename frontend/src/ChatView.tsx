@@ -5,12 +5,15 @@ import type { KeyboardEvent } from "react";
 import { getConversation, sendMessage } from "./api";
 import type { Delta, EngineStatus, Message } from "./api";
 import { Markdown } from "./markdown";
+import { ModelPicker } from "./ModelPicker";
 
 interface Props {
   conversationId: string;
   title: string;
   engine: EngineStatus;
   onChanged: () => void;
+  onEngineChanged: () => void;
+  onSettings: () => void;
 }
 
 const SUGGESTIONS = [
@@ -98,7 +101,7 @@ function MessageBubble({ role, content, reasoning, live }: Delta & { role: strin
   );
 }
 
-export function ChatView({ conversationId, title, engine, onChanged }: Props) {
+export function ChatView({ conversationId, title, engine, onChanged, onEngineChanged, onSettings }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<Delta | null>(null);
   const [input, setInput] = useState("");
@@ -224,10 +227,7 @@ export function ChatView({ conversationId, title, engine, onChanged }: Props) {
   return (
     <section className="chat">
       <header className="topbar">
-        <span className={engine.online ? "model" : "model off"}>
-          <i />
-          {engine.online ? (engine.model ?? "Model running") : "No model running"}
-        </span>
+        <ModelPicker engine={engine} onChanged={onEngineChanged} onSettings={onSettings} />
         {!empty && <h1>{title}</h1>}
       </header>
       {empty ? (

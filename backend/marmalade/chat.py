@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from marmalade import settings, store
+from marmalade import engines, settings, store
 from marmalade.db import connect
 from marmalade.engine import EngineError, engine_info, stream_chat
 
@@ -38,12 +38,22 @@ def _title_from(text: str) -> str:
 class EngineStatus(BaseModel):
     online: bool
     model: str | None
+    state: str
+    error: str | None = None
 
 
 @router.get("/engine")
 async def engine_status() -> EngineStatus:
     online, model = await engine_info()
-    return EngineStatus(online=online, model=model)
+    if online:
+        state = "running"
+    elif engines.managed():
+        state = "loading"
+    elif problem := engines.exit_problem():
+        return EngineStatus(online=False, model=None, state="failed", error=problem)
+    else:
+        state = "stopped"
+    return EngineStatus(online=online, model=model, state=state)
 
 
 @router.get("/conversations")
