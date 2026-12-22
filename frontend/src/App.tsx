@@ -65,7 +65,12 @@ export function App() {
         onDelete={(id) => void remove(id)}
       />
       {activeId && (
-        <ChatView key={activeId} conversationId={activeId} onChanged={() => void refresh()} />
+        <ChatView
+          key={activeId}
+          conversationId={activeId}
+          title={conversations.find((c) => c.id === activeId)?.title ?? "New chat"}
+          onChanged={() => void refresh()}
+        />
       )}
     </div>
   );

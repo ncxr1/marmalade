@@ -7,6 +7,7 @@ import type { Delta, Message } from "./api";
 
 interface Props {
   conversationId: string;
+  title: string;
   onChanged: () => void;
 }
 
@@ -24,22 +25,74 @@ const localMessage = (role: Message["role"], content: string, reasoning = ""): M
   created_at: "",
 });
 
-function MessageBubble({ role, content, reasoning, live }: Delta & { role: string; live?: boolean }) {
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
   return (
-    <div className={`message ${role}`}>
-      {reasoning && (
-        <details className="thinking" open={live && !content}>
-          <summary>{live && !content ? "Thinking…" : "Thought process"}</summary>
-          <p>{reasoning}</p>
-        </details>
+    <button
+      type="button"
+      className="copy"
+      title="Copy"
+      aria-label="Copy reply"
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? (
+        "Copied"
+      ) : (
+        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+          <rect
+            x="5.5"
+            y="5.5"
+            width="8"
+            height="8"
+            rx="1.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+          />
+          <path
+            d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+          />
+        </svg>
       )}
-      {content && <p className="text">{content}</p>}
-      {live && !content && !reasoning && <p className="text dim">…</p>}
+    </button>
+  );
+}
+
+function MessageBubble({ role, content, reasoning, live }: Delta & { role: string; live?: boolean }) {
+  if (role === "user") {
+    return (
+      <div className="message user">
+        <p className="text">{content}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="message assistant">
+      <img className="avatar" src="/logo.svg" alt="" width={22} height={22} />
+      <div className="body">
+        {reasoning && (
+          <details className="thinking" open={live && !content}>
+            <summary>{live && !content ? "Thinking…" : "Thought process"}</summary>
+            <p>{reasoning}</p>
+          </details>
+        )}
+        {content && <p className="text">{content}</p>}
+        {live && !content && !reasoning && <span className="typing" aria-label="Thinking" />}
+        {!live && content && <CopyButton text={content} />}
+      </div>
     </div>
   );
 }
 
-export function ChatView({ conversationId, onChanged }: Props) {
+export function ChatView({ conversationId, title, onChanged }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<Delta | null>(null);
   const [input, setInput] = useState("");
@@ -116,13 +169,15 @@ export function ChatView({ conversationId, onChanged }: Props) {
 
   return (
     <section className="chat">
+      <header className="topbar">
+        <h1>{title}</h1>
+      </header>
       <div className="scroller">
         <div className="thread">
           {messages.length === 0 && !streaming && (
             <div className="empty">
               <img src="/logo.svg" alt="" />
-              <h1>What do you want to look into?</h1>
-              <p className="hint">Private, and running on your computer.</p>
+              <h2>What can I help with?</h2>
               <div className="suggestions">
                 {SUGGESTIONS.map((text) => (
                   <button key={text} type="button" onClick={() => setInput(text)}>
@@ -168,7 +223,7 @@ export function ChatView({ conversationId, onChanged }: Props) {
                 <rect width="14" height="14" rx="3" fill="currentColor" />
               </svg>
             ) : (
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
                 <path
                   d="M9 14V4M4.5 8.5 9 4l4.5 4.5"
                   fill="none"
@@ -181,7 +236,7 @@ export function ChatView({ conversationId, onChanged }: Props) {
             )}
           </button>
         </form>
-        <p className="footnote">Enter to send, Shift+Enter for a new line.</p>
+        <p className="footnote">Marmalade runs on your computer. Check important numbers yourself.</p>
       </div>
     </section>
   );
