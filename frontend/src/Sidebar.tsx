@@ -142,14 +142,14 @@ export function Sidebar({
       </nav>
       <button className={settingsOpen ? "settings-link active" : "settings-link"} onClick={onSettings}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
           <path
-            d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"
+            d="M13.34 6.67 L15.10 6.82 L15.10 9.18 L13.34 9.33 L12.71 10.84 L13.86 12.19 L12.19 13.86 L10.84 12.71 L9.33 13.34 L9.18 15.10 L6.82 15.10 L6.67 13.34 L5.16 12.71 L3.81 13.86 L2.14 12.19 L3.29 10.84 L2.66 9.33 L0.90 9.18 L0.90 6.82 L2.66 6.67 L3.29 5.16 L2.14 3.81 L3.81 2.14 L5.16 3.29 L6.67 2.66 L6.82 0.90 L9.18 0.90 L9.33 2.66 L10.84 3.29 L12.19 2.14 L13.86 3.81 L12.71 5.16Z"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
           />
+          <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.2" />
         </svg>
         Settings
       </button>

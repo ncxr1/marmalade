@@ -8,13 +8,34 @@ export function SettingsPage({ engineOnline }: { engineOnline: boolean }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    void getSettings().then((loaded) => {
-      setView(loaded);
-      setDraft(loaded.settings);
-    });
+    getSettings()
+      .then((loaded) => {
+        setView(loaded);
+        setDraft(loaded.settings);
+      })
+      .catch(() => setFailed(true));
   }, []);
+
+  if (failed) {
+    return (
+      <section className="chat settings">
+        <header className="topbar">
+          <h1>Settings</h1>
+        </header>
+        <div className="scroller">
+          <div className="page">
+            <p className="error">
+              Couldn't load settings. The app is probably still running an older version. Stop it
+              with Ctrl+C, run ./start again, then reload this page.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   if (!view || !draft) return <section className="chat settings" />;
 
