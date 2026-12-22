@@ -180,11 +180,7 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
     <section className="chat">
       <header className="topbar">
         <h1>{title}</h1>
-        <span
-          className="status"
-          data-online={engineOnline}
-          title={engineOnline ? "Model is running" : "Model is not running"}
-        />
+        {!engineOnline && <span className="offline">Model is not running</span>}
       </header>
       <div
         className="scroller"

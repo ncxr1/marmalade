@@ -192,15 +192,13 @@ input:focus-visible {
 }
 
 /* chat */
-.status {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--bad);
-}
 
-.status[data-online="true"] {
-  background: var(--good);
+.offline {
+  padding: 0.15rem 0.6rem;
+  font-size: 0.78rem;
+  color: #fca5a5;
+  background: rgb(239 68 68 / 0.12);
+  border-radius: 999px;
 }
 
 .chat {
