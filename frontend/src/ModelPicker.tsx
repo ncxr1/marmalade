@@ -20,7 +20,11 @@ export function ModelPicker({ engine, onChanged, onSettings }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    void listEngines().then(setList);
+    listEngines()
+      .then(setList)
+      .catch(() =>
+        setError("Couldn't load your models. Restart Marmalade (./start) to get the latest version."),
+      );
     const onDown = (event: MouseEvent) => {
       if (!box.current?.contains(event.target as Node)) setOpen(false);
     };

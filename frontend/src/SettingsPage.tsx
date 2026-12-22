@@ -23,6 +23,7 @@ export function SettingsPage({ section, engine, onEngineChanged }: Props) {
   const [pick, setPick] = useState<{ engine: string; model: string; device: "gpu" | "cpu" } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
 
   useEffect(() => {
     getSettings()
@@ -35,14 +36,17 @@ export function SettingsPage({ section, engine, onEngineChanged }: Props) {
 
   useEffect(() => {
     if (section !== "engine") return;
-    void listEngines().then((loaded) => {
-      setList(loaded);
-      setPick((current) => {
-        if (current) return current;
-        const model = loaded.models.find((m) => m.file === loaded.model_file) ?? loaded.models[0];
-        return { engine: loaded.engine, model: model?.file ?? "", device: loaded.device };
-      });
-    });
+    listEngines()
+      .then((loaded) => {
+        setListFailed(false);
+        setList(loaded);
+        setPick((current) => {
+          if (current) return current;
+          const model = loaded.models.find((m) => m.file === loaded.model_file) ?? loaded.models[0];
+          return { engine: loaded.engine, model: model?.file ?? "", device: loaded.device };
+        });
+      })
+      .catch(() => setListFailed(true));
   }, [section, engine.state]);
 
   async function run(action: () => Promise<void>) {
@@ -185,6 +189,13 @@ export function SettingsPage({ section, engine, onEngineChanged }: Props) {
                 </button>
               </div>
             </>
+          )}
+
+          {section === "engine" && listFailed && (
+            <p className="error">
+              Couldn't load the engine list. The app is probably still running an older version.
+              Stop it with Ctrl+C, run ./start again, then reload this page.
+            </p>
           )}
 
           {section === "engine" && list && pick && (
