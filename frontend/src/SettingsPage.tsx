@@ -4,6 +4,12 @@ import { useEffect, useState } from "react";
 import { getSettings, saveSettings } from "./api";
 import type { Settings, SettingsView } from "./api";
 
+const SECTIONS = [
+  ["model", "Model"],
+  ["engine", "Engine"],
+  ["data", "Data"],
+];
+
 export function SettingsPage({ engineOnline }: { engineOnline: boolean }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
@@ -64,8 +70,20 @@ export function SettingsPage({ engineOnline }: { engineOnline: boolean }) {
         <h1>Settings</h1>
       </header>
       <div className="scroller">
-        <div className="page">
-          <div className="group">
+        <div className="settings-layout">
+          <nav className="subnav" aria-label="Settings sections">
+            {SECTIONS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" })}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="page">
+          <div className="group" id="model">
             <h2>Model</h2>
             <div className="row">
               <div className="label">
@@ -120,7 +138,7 @@ export function SettingsPage({ engineOnline }: { engineOnline: boolean }) {
             </div>
           </div>
 
-          <div className="group">
+          <div className="group" id="engine">
             <h2>Engine</h2>
             <div className="row">
               <div className="label">
@@ -144,7 +162,7 @@ export function SettingsPage({ engineOnline }: { engineOnline: boolean }) {
             </div>
           </div>
 
-          <div className="group">
+          <div className="group" id="data">
             <h2>Data</h2>
             <div className="row">
               <div className="label">
@@ -161,6 +179,7 @@ export function SettingsPage({ engineOnline }: { engineOnline: boolean }) {
             <button type="button" className="save" disabled={!changed || state === "saving"} onClick={() => void save()}>
               Save
             </button>
+          </div>
           </div>
         </div>
       </div>

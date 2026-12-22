@@ -650,30 +650,49 @@ input:focus-visible {
 }
 
 /* settings page */
-.page {
-  width: min(720px, 100%);
-  margin: 0 auto;
-  padding: 1.25rem 1rem 2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
+.settings-layout {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 2.5rem;
+  width: min(1100px, 100%);
+  padding: 1.75rem 2rem 3rem;
 }
 
-.group {
-  background: var(--sidebar);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
+.subnav {
+  position: sticky;
+  top: 1.75rem;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.subnav button {
+  text-align: left;
+  padding: 0.45rem 0.7rem;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dim);
+}
+
+.subnav button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  min-width: 0;
 }
 
 .group h2 {
-  margin: 0;
-  padding: 0.7rem 1rem;
-  font-size: 0.8rem;
+  margin: 0 0 0.25rem;
+  padding-bottom: 0.6rem;
+  font-size: 1.15rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--dim);
   border-bottom: 1px solid var(--line);
 }
 
@@ -681,12 +700,12 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.5rem;
-  padding: 0.8rem 1rem;
+  gap: 2rem;
+  padding: 1rem 0;
 }
 
 .row + .row {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid #292929;
 }
 
 .row.stacked {
@@ -714,7 +733,7 @@ input:focus-visible {
 }
 
 .control.slider input {
-  width: 160px;
+  width: 220px;
   accent-color: var(--accent);
 }
 
@@ -735,7 +754,7 @@ input:focus-visible {
 }
 
 .control.text {
-  width: 260px;
+  width: 320px;
 }
 
 .row textarea {
@@ -752,7 +771,7 @@ input:focus-visible {
 }
 
 .control.path {
-  max-width: 55%;
+  max-width: 60%;
   padding: 0.3rem 0.5rem;
   font-size: 0.85rem;
   background: var(--bg);
