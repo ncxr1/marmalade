@@ -28,7 +28,7 @@ html {
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Inter, "Helvetica Neue", "Nimbus Sans", "Liberation Sans", Arial, sans-serif;
   font-size: 1rem;
   line-height: 1.5;
   background: var(--bg);
@@ -224,7 +224,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
-  width: min(960px, 100%);
+  width: min(1120px, 100%);
   min-height: 100%;
   margin: 0 auto;
   padding: 1.25rem 1rem 1rem;
@@ -382,9 +382,9 @@ input:focus-visible {
 /* composer */
 .composer-wrap {
   flex: none;
-  width: min(960px, 100%);
+  width: min(1120px, 100%);
   margin: 0 auto;
-  padding: 0.25rem 1rem 1rem;
+  padding: 0.25rem 1.5rem 1rem;
 }
 
 .composer {
@@ -612,9 +612,8 @@ input:focus-visible {
 
 /* settings page */
 .page {
-  width: min(760px, 100%);
-  margin: 0 auto;
-  padding: 1rem 1.5rem 3rem;
+  width: 100%;
+  padding: 0.5rem 2rem 3rem;
   display: flex;
   flex-direction: column;
 }
@@ -677,7 +676,7 @@ input:focus-visible {
 }
 
 .control.text {
-  width: 320px;
+  width: 420px;
 }
 
 .row textarea {
@@ -940,10 +939,10 @@ input:focus-visible {
 }
 
 .welcome .composer-wrap {
-  width: min(720px, 100%);
+  width: min(860px, 100%);
   padding: 0;
 }
 
 .welcome .error {
-  width: min(720px, 100%);
+  width: min(860px, 100%);
 }
