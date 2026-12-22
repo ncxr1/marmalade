@@ -8,6 +8,7 @@ import type { Delta, Message } from "./api";
 interface Props {
   conversationId: string;
   title: string;
+  engineOnline: boolean;
   onChanged: () => void;
 }
 
@@ -92,7 +93,7 @@ function MessageBubble({ role, content, reasoning, live }: Delta & { role: strin
   );
 }
 
-export function ChatView({ conversationId, title, onChanged }: Props) {
+export function ChatView({ conversationId, title, engineOnline, onChanged }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<Delta | null>(null);
   const [input, setInput] = useState("");
@@ -171,6 +172,11 @@ export function ChatView({ conversationId, title, onChanged }: Props) {
     <section className="chat">
       <header className="topbar">
         <h1>{title}</h1>
+        <span
+          className="status"
+          data-online={engineOnline}
+          title={engineOnline ? "Model is running" : "Model is not running"}
+        />
       </header>
       <div className="scroller">
         <div className="thread">
@@ -236,7 +242,6 @@ export function ChatView({ conversationId, title, onChanged }: Props) {
             )}
           </button>
         </form>
-        <p className="footnote">Marmalade runs on your computer. Check important numbers yourself.</p>
       </div>
     </section>
   );

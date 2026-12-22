@@ -7,7 +7,6 @@ import { ConfirmDialog } from "./ConfirmDialog";
 interface Props {
   conversations: Conversation[];
   activeId: string | null;
-  engineOnline: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
@@ -38,7 +37,6 @@ function group(conversations: Conversation[]): [string, Conversation[]][] {
 export function Sidebar({
   conversations,
   activeId,
-  engineOnline,
   onSelect,
   onNew,
   onRename,
@@ -138,9 +136,6 @@ export function Sidebar({
           </section>
         ))}
       </nav>
-      <p className="engine" data-online={engineOnline}>
-        Engine: {engineOnline ? "online" : "offline"}
-      </p>
       {deleting && (
         <ConfirmDialog
           title="Delete chat?"

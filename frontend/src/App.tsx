@@ -58,7 +58,6 @@ export function App() {
       <Sidebar
         conversations={conversations}
         activeId={activeId}
-        engineOnline={engineOnline}
         onSelect={setActiveId}
         onNew={() => void startNew()}
         onRename={(id, title) => void renameConversation(id, title).then(refresh)}
@@ -68,6 +67,7 @@ export function App() {
         <ChatView
           key={activeId}
           conversationId={activeId}
+          engineOnline={engineOnline}
           title={conversations.find((c) => c.id === activeId)?.title ?? "New chat"}
           onChanged={() => void refresh()}
         />

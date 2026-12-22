@@ -191,29 +191,18 @@ input:focus-visible {
   border-radius: 7px;
 }
 
-.engine {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0.55rem 0.5rem 0.2rem;
-  font-size: 0.78rem;
-  color: var(--dim);
-}
-
-.engine::before {
-  content: "";
+/* chat */
+.status {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--bad);
 }
 
-.engine[data-online="true"]::before {
+.status[data-online="true"] {
   background: var(--good);
 }
 
-/* chat */
 .chat {
   display: flex;
   flex-direction: column;
@@ -224,6 +213,7 @@ input:focus-visible {
 .topbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   height: 42px;
   padding: 0 1rem;
   border-bottom: 1px solid #2a2a2a;
@@ -250,7 +240,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
-  width: min(720px, 100%);
+  width: min(960px, 100%);
   min-height: 100%;
   margin: 0 auto;
   padding: 1.25rem 1rem 1rem;
@@ -408,9 +398,9 @@ input:focus-visible {
 /* composer */
 .composer-wrap {
   flex: none;
-  width: min(720px, 100%);
+  width: min(960px, 100%);
   margin: 0 auto;
-  padding: 0.25rem 1rem 0.5rem;
+  padding: 0.25rem 1rem 1rem;
 }
 
 .composer {
@@ -471,13 +461,6 @@ input:focus-visible {
   background: #4a4a4a;
   color: #8a8a8a;
   cursor: default;
-}
-
-.footnote {
-  margin: 0.4rem 0 0;
-  text-align: center;
-  font-size: 0.7rem;
-  color: var(--dim);
 }
 
 /* dialog */
