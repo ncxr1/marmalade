@@ -19,3 +19,8 @@ def engine_url() -> str:
 def thinking_enabled() -> bool:
     """Whether reasoning models should think before answering. Off by default: it is much slower."""
     return os.environ.get("MARMALADE_THINKING", "off").lower() in {"1", "on", "true", "yes"}
+
+
+def temperature() -> float:
+    """Sampling temperature. Low, because answers about money should stay on the facts."""
+    return float(os.environ.get("MARMALADE_TEMPERATURE", "0.3"))

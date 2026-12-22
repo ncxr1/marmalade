@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx2
 
-from marmalade.config import engine_url, thinking_enabled
+from marmalade.config import engine_url, temperature, thinking_enabled
 
 
 class EngineError(Exception):
@@ -45,6 +45,7 @@ async def stream_chat(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
                 json={
                     "messages": messages,
                     "stream": True,
+                    "temperature": temperature(),
                     "chat_template_kwargs": {"enable_thinking": thinking_enabled()},
                 },
             ) as response:

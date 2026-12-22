@@ -4,6 +4,7 @@ import type { KeyboardEvent } from "react";
 
 import { getConversation, sendMessage } from "./api";
 import type { Delta, Message } from "./api";
+import { Markdown } from "./markdown";
 
 interface Props {
   conversationId: string;
@@ -85,7 +86,11 @@ function MessageBubble({ role, content, reasoning, live }: Delta & { role: strin
             <p>{reasoning}</p>
           </details>
         )}
-        {content && <p className="text">{content}</p>}
+        {content && (
+          <div className={live ? "streaming" : undefined}>
+            <Markdown text={content} />
+          </div>
+        )}
         {live && !content && !reasoning && <span className="typing" aria-label="Thinking" />}
         {!live && content && <CopyButton text={content} />}
       </div>
@@ -99,7 +104,8 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
   const streaming = draft !== null;
 
   const load = useCallback(async () => {
@@ -118,7 +124,8 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
   }, [conversationId]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
+    const box = scroller.current;
+    if (box && pinned.current) box.scrollTop = box.scrollHeight;
   }, [messages, draft]);
 
   async function send() {
@@ -126,6 +133,7 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
     if (!text || streaming) return;
     setInput("");
     setError(null);
+    pinned.current = true;
     setMessages((current) => [...current, localMessage("user", text)]);
     setDraft({ content: "", reasoning: "" });
 
@@ -178,7 +186,14 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
           title={engineOnline ? "Model is running" : "Model is not running"}
         />
       </header>
-      <div className="scroller">
+      <div
+        className="scroller"
+        ref={scroller}
+        onScroll={(event) => {
+          const box = event.currentTarget;
+          pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+        }}
+      >
         <div className="thread">
           {messages.length === 0 && !streaming && (
             <div className="empty">
@@ -198,7 +213,6 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
           ))}
           {draft && <MessageBubble role="assistant" live {...draft} />}
           {error && <p className="error">{error}</p>}
-          <div ref={bottom} />
         </div>
       </div>
       <div className="composer-wrap">
