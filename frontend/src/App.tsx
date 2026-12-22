@@ -4,20 +4,22 @@ import { useCallback, useEffect, useState } from "react";
 import {
   createConversation,
   deleteConversation,
-  isEngineOnline,
+  getEngine,
   listConversations,
   renameConversation,
 } from "./api";
-import type { Conversation } from "./api";
+import type { Conversation, EngineStatus } from "./api";
 import { ChatView } from "./ChatView";
 import { SettingsPage } from "./SettingsPage";
+import type { Section } from "./settingsSections";
 import { Sidebar } from "./Sidebar";
 
 export function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [engineOnline, setEngineOnline] = useState(false);
+  const [engine, setEngine] = useState<EngineStatus>({ online: false, model: null });
   const [page, setPage] = useState<"chat" | "settings">("chat");
+  const [section, setSection] = useState<Section>("model");
 
   const refresh = useCallback(async () => {
     setConversations(await listConversations());
@@ -40,7 +42,7 @@ export function App() {
   }, [startNew]);
 
   useEffect(() => {
-    const check = () => void isEngineOnline().then(setEngineOnline);
+    const check = () => void getEngine().then(setEngine);
     check();
     const timer = setInterval(check, 5000);
     return () => clearInterval(timer);
@@ -60,9 +62,12 @@ export function App() {
     <div className="app">
       <Sidebar
         conversations={conversations}
-        activeId={page === "chat" ? activeId : null}
-        settingsOpen={page === "settings"}
+        activeId={activeId}
+        mode={page}
+        section={section}
+        onSection={setSection}
         onSettings={() => setPage("settings")}
+        onBack={() => setPage("chat")}
         onSelect={(id) => {
           setActiveId(id);
           setPage("chat");
@@ -71,12 +76,12 @@ export function App() {
         onRename={(id, title) => void renameConversation(id, title).then(refresh)}
         onDelete={(id) => void remove(id)}
       />
-      {page === "settings" && <SettingsPage engineOnline={engineOnline} />}
+      {page === "settings" && <SettingsPage section={section} engine={engine} />}
       {page === "chat" && activeId && (
         <ChatView
           key={activeId}
           conversationId={activeId}
-          engineOnline={engineOnline}
+          engine={engine}
           title={conversations.find((c) => c.id === activeId)?.title ?? "New chat"}
           onChanged={() => void refresh()}
         />

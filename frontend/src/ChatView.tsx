@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { getConversation, sendMessage } from "./api";
-import type { Delta, Message } from "./api";
+import type { Delta, EngineStatus, Message } from "./api";
 import { Markdown } from "./markdown";
 
 interface Props {
   conversationId: string;
   title: string;
-  engineOnline: boolean;
+  engine: EngineStatus;
   onChanged: () => void;
 }
 
@@ -98,7 +98,7 @@ function MessageBubble({ role, content, reasoning, live }: Delta & { role: strin
   );
 }
 
-export function ChatView({ conversationId, title, engineOnline, onChanged }: Props) {
+export function ChatView({ conversationId, title, engine, onChanged }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<Delta | null>(null);
   const [input, setInput] = useState("");
@@ -176,83 +176,95 @@ export function ChatView({ conversationId, title, engineOnline, onChanged }: Pro
     }
   }
 
+  const empty = messages.length === 0 && !streaming;
+
+  const composer = (
+    <form
+      className="composer"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (streaming) controller.current?.abort();
+        else void send();
+      }}
+    >
+      <textarea
+        value={input}
+        onChange={(event) => setInput(event.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder="Ask Marmalade anything"
+        rows={1}
+        autoFocus
+      />
+      <button
+        type="submit"
+        className={streaming ? "stop" : ""}
+        aria-label={streaming ? "Stop" : "Send"}
+        disabled={!streaming && !input.trim()}
+      >
+        {streaming ? (
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <rect width="14" height="14" rx="3" fill="currentColor" />
+          </svg>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
+            <path
+              d="M9 14V4M4.5 8.5 9 4l4.5 4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+      </button>
+    </form>
+  );
+
   return (
     <section className="chat">
       <header className="topbar">
-        <h1>{title}</h1>
-        {!engineOnline && <span className="offline">Model is not running</span>}
+        <span className={engine.online ? "model" : "model off"}>
+          <i />
+          {engine.online ? (engine.model ?? "Model running") : "No model running"}
+        </span>
+        {!empty && <h1>{title}</h1>}
       </header>
-      <div
-        className="scroller"
-        ref={scroller}
-        onScroll={(event) => {
-          const box = event.currentTarget;
-          pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-        }}
-      >
-        <div className="thread">
-          {messages.length === 0 && !streaming && (
-            <div className="empty">
-              <img src="/logo.svg" alt="" />
-              <h2>What can I help with?</h2>
-              <div className="suggestions">
-                {SUGGESTIONS.map((text) => (
-                  <button key={text} type="button" onClick={() => setInput(text)}>
-                    {text}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {messages.map((m) => (
-            <MessageBubble key={m.id} role={m.role} content={m.content} reasoning={m.reasoning} />
-          ))}
-          {draft && <MessageBubble role="assistant" live {...draft} />}
+      {empty ? (
+        <div className="welcome">
+          <img src="/logo.svg" alt="" />
+          <h2>How can I help you today?</h2>
+          <div className="composer-wrap">{composer}</div>
+          <div className="suggestions">
+            {SUGGESTIONS.map((text) => (
+              <button key={text} type="button" onClick={() => setInput(text)}>
+                {text}
+              </button>
+            ))}
+          </div>
           {error && <p className="error">{error}</p>}
         </div>
-      </div>
-      <div className="composer-wrap">
-        <form
-          className="composer"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (streaming) controller.current?.abort();
-            else void send();
-          }}
-        >
-          <textarea
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder="Message Marmalade"
-            rows={1}
-            autoFocus
-          />
-          <button
-            type="submit"
-            className={streaming ? "stop" : ""}
-            aria-label={streaming ? "Stop" : "Send"}
-            disabled={!streaming && !input.trim()}
+      ) : (
+        <>
+          <div
+            className="scroller"
+            ref={scroller}
+            onScroll={(event) => {
+              const box = event.currentTarget;
+              pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+            }}
           >
-            {streaming ? (
-              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                <rect width="14" height="14" rx="3" fill="currentColor" />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
-                <path
-                  d="M9 14V4M4.5 8.5 9 4l4.5 4.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            )}
-          </button>
-        </form>
-      </div>
+            <div className="thread">
+              {messages.map((m) => (
+                <MessageBubble key={m.id} role={m.role} content={m.content} reasoning={m.reasoning} />
+              ))}
+              {draft && <MessageBubble role="assistant" live {...draft} />}
+              {error && <p className="error">{error}</p>}
+            </div>
+          </div>
+          <div className="composer-wrap">{composer}</div>
+        </>
+      )}
     </section>
   );
 }

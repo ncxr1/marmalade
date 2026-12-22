@@ -64,11 +64,16 @@ export const getSettings = () => request<SettingsView>("/api/settings");
 export const saveSettings = (settings: Settings) =>
   request<SettingsView>("/api/settings", json("PUT", settings));
 
-export async function isEngineOnline(): Promise<boolean> {
+export interface EngineStatus {
+  online: boolean;
+  model: string | null;
+}
+
+export async function getEngine(): Promise<EngineStatus> {
   try {
-    return (await request<{ online: boolean }>("/api/engine")).online;
+    return await request<EngineStatus>("/api/engine");
   } catch {
-    return false;
+    return { online: false, model: null };
   }
 }
 

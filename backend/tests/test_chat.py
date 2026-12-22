@@ -141,3 +141,14 @@ def test_data_survives_reconnecting(
     with TestClient(client.app) as second_client:  # a fresh start of the app, same data folder
         titles = [c["title"] for c in second_client.get("/api/conversations").json()]
     assert titles == ["Remember me"]
+
+
+def test_model_name_comes_from_the_engine_models_answer() -> None:
+    from marmalade.engine import parse_models
+
+    assert (
+        parse_models({"data": [{"id": "granite-4.0-micro-Q4_K_M.gguf"}]})
+        == "granite-4.0-micro-Q4_K_M"
+    )
+    assert parse_models({"data": [{"id": "/home/me/models/granite.gguf"}]}) == "granite"
+    assert parse_models({"data": []}) is None

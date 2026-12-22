@@ -68,10 +68,22 @@ async def stream_chat(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
         ) from error
 
 
-async def is_online() -> bool:
+def parse_models(data: dict[str, Any]) -> str | None:
+    """The name of the loaded model from the engine's /models answer, without the file ending."""
+    models: list[dict[str, Any]] = data.get("data") or []
+    if not models:
+        return None
+    name = str(models[0].get("id") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    return name.removesuffix(".gguf") or None
+
+
+async def engine_info() -> tuple[bool, str | None]:
+    """Whether the engine answers, and which model it has loaded."""
     try:
         async with httpx2.AsyncClient(timeout=httpx2.Timeout(2)) as client:
             response = await client.get(f"{settings.load().engine_url}/models")
-        return response.status_code == 200
-    except httpx2.HTTPError:
-        return False
+        if response.status_code != 200:
+            return False, None
+        return True, parse_models(response.json())
+    except (httpx2.HTTPError, ValueError):
+        return False, None

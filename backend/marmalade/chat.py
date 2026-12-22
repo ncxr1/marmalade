@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from marmalade import settings, store
 from marmalade.db import connect
-from marmalade.engine import EngineError, is_online, stream_chat
+from marmalade.engine import EngineError, engine_info, stream_chat
 
 router = APIRouter(prefix="/api")
 
@@ -35,9 +35,15 @@ def _title_from(text: str) -> str:
     return title if len(title) <= 50 else title[:49].rstrip() + "…"
 
 
+class EngineStatus(BaseModel):
+    online: bool
+    model: str | None
+
+
 @router.get("/engine")
-async def engine_status() -> dict[str, bool]:
-    return {"online": await is_online()}
+async def engine_status() -> EngineStatus:
+    online, model = await engine_info()
+    return EngineStatus(online=online, model=model)
 
 
 @router.get("/conversations")
