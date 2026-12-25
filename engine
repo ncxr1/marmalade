@@ -10,6 +10,6 @@ BASE="$HOME/.local/share/marmalade"
 CUDA="$BASE/engines/llama.cpp/cuda"
 export LD_LIBRARY_PATH="$CUDA/cudart-llama-b13584-bin-ubuntu-cuda-13.5-x64:$CUDA/llama-b13584"
 exec "$CUDA/llama-b13584/llama-server" \
-  -m "${MARMALADE_MODEL:-$BASE/models/granite-4.0-micro-Q4_K_M.gguf}" \
+  -m "${MARMALADE_MODEL:?Set MARMALADE_MODEL to the path of a .gguf model}" \
   --host 127.0.0.1 --port 8081 -c 8192 --jinja \
   -ngl "${MARMALADE_GPU_LAYERS:-0}" -t "${MARMALADE_THREADS:-8}"
