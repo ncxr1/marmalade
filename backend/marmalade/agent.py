@@ -12,12 +12,13 @@ from typing import Any, cast
 import anyio.to_thread
 
 from marmalade import figures
-from marmalade.engine import Delta, Request, Target
+from marmalade.engine import learn_length
 from marmalade.tools import Json, Setup, Tool, ToolError, compact
+from marmalade.wire import THOUGHT_FIELDS, Delta, Request, Target, TooLong
 
 CHARS_PER_TOKEN = 3.2  # on the low side, because figures take more tokens than words
 ANSWER_NOW = "Answer my question now, using only the results above."
-WRITTEN_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*(?:</tool_call>|$)", re.DOTALL)
+SHORTEST = 2048  # tokens; a model that follows less than this can't hold a conversation
 
 
 @dataclass
@@ -39,8 +40,9 @@ class Turn:
     setup: Setup
     rounds: int
     temperature: float
-    thinking: bool
+    thinking: bool | None
     context: int
+    tools_in_text: bool = False
     said: list[figures.Said] = field(default_factory=list[figures.Said])  # its earlier answers
 
     # Filled in while it runs, so a stopped answer can still be saved.
@@ -58,13 +60,15 @@ def tokens(value: Any) -> int:
     return int(len(text) / CHARS_PER_TOKEN) + 4
 
 
-def reply_room(context: int, thinking: bool) -> int:
-    return max(512, min(8192 if thinking else 4096, context // (3 if thinking else 4)))
+def reply_room(context: int, thinking: bool | None) -> int:
+    most = 16384 if context >= 131072 else 8192 if thinking else 4096
+    return max(512, min(most, context // (3 if thinking else 4)))
 
 
 def fit(messages: list[Json], room: int) -> tuple[list[Json], bool]:
-    """Keep the messages within `room` tokens. The oldest exchanges go first, and then the
-    oldest tool results of the current one are shortened. Returns whether any exchange went."""
+    """Keep the messages within `room` tokens. The oldest exchanges go first, then the thoughts
+    behind earlier lookups, and then the oldest tool results of the current one are shortened.
+    Returns whether any exchange went."""
     system, rest = messages[0], messages[1:]
     size = sum(tokens(m) for m in messages)
     starts = [i for i, m in enumerate(rest) if m["role"] == "user"]
@@ -75,6 +79,9 @@ def fit(messages: list[Json], room: int) -> tuple[list[Json], bool]:
         size -= sum(tokens(m) for m in rest[dropped:following])
         dropped = following
     kept = [dict(m) for m in rest[dropped:]]
+    if size > room:
+        kept = [{k: v for k, v in m.items() if k not in THOUGHT_FIELDS} for m in kept]
+        size = tokens(system) + sum(tokens(m) for m in kept)
     for message in kept[:-1]:
         if size <= room:
             break
@@ -98,15 +105,16 @@ def past(role: str, content: str, steps: list[Json], keep_steps: bool) -> list[J
     return [
         {"role": "assistant", "content": "", "tool_calls": calls},
         *({"role": "tool", "tool_call_id": s["id"], "content": s["result"]} for s in done),
-        {"role": role, "content": content},
+        *([{"role": role, "content": content}] if content else []),
     ]
 
 
 @dataclass
 class Call:
-    id: str
-    name: str
-    raw: str  # the arguments as the model wrote them
+    id: str = ""
+    name: str = ""
+    raw: str = ""  # the arguments as the model wrote them
+    extra: Json = field(default_factory=dict[str, Any])
 
 
 def _arguments(raw: str) -> Json:
@@ -132,24 +140,6 @@ def find_tool(name: str, tools: dict[str, Tool]) -> Tool | None:
         return tools[plain]
     close = difflib.get_close_matches(plain, tools, n=1, cutoff=0.82)
     return tools[close[0]] if close else None
-
-
-def written_calls(content: str, tools: dict[str, Tool]) -> list[Call]:
-    """Calls a small model wrote out as text instead of making them."""
-    text = content.strip()
-    found = WRITTEN_CALL.findall(text)
-    if not found and text.startswith("{") and text.endswith("}"):
-        found = [text]
-    calls: list[Call] = []
-    for raw in found:
-        try:
-            value = cast(Json, json.loads(raw))
-            name, given = value["name"], value.get("arguments") or value.get("parameters")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
-        if isinstance(name, str) and find_tool(name, tools):
-            calls.append(Call("", name, given if isinstance(given, str) else compact(given or {})))
-    return calls
 
 
 async def _use(call: Call, turn: Turn, seen: set[str]) -> Json:
@@ -196,59 +186,86 @@ def _label(call: Call, tools: dict[str, Tool]) -> str:
         return tool.label({})
 
 
+def _aside(turn: Turn) -> Event:
+    """Move what was said so far to the thoughts."""
+    said, turn.content = turn.content.strip(), ""
+    turn.reasoning += ("\n" if turn.reasoning else "") + said + "\n"
+    return Event("aside", {"content": said})
+
+
 async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
     schemas = [tool.schema() for tool in turn.tools.values()]
-    reply = reply_room(turn.context, turn.thinking)
-    room = turn.context - reply - (tokens(schemas) if schemas else 0)
+
+    def room(context: int) -> int:
+        return context - reply_room(context, turn.thinking) - (tokens(schemas) if schemas else 0)
+
     messages: list[Json] = [{"role": "system", "content": turn.system}, *turn.history]
     seen: set[str] = set()
-    told_trimmed = asked_again = False
+    told_trimmed = asked_again = shortened = False
     failures = round_number = 0
     while True:
         may_call = bool(schemas) and round_number < turn.rounds and failures < 3
-        messages, trimmed = fit(messages, room)
+        reply = reply_room(turn.context, turn.thinking)
+        messages, trimmed = fit(messages, room(turn.context))
         if trimmed and not told_trimmed:
             told_trimmed = True
             yield Event("trimmed", {})
         request = Request(
-            turn.target, messages, turn.temperature, turn.thinking, reply, schemas, may_call
-        )
+            turn.target, messages, turn.temperature, turn.thinking, reply, schemas, may_call,
+            turn.tools_in_text,
+        )  # fmt: skip
         parts: dict[int, Call] = {}
         cut_off = False
-        async for delta in stream(request):
-            for part in delta.tools:
-                call = parts.setdefault(part.index, Call("", "", ""))
-                call.id = part.id or call.id
-                call.name += part.name if part.name != call.name else ""
-                call.raw += part.arguments
-            cut_off = cut_off or delta.cut_off
-            if delta.content or delta.reasoning:
-                turn.content += delta.content
-                turn.reasoning += delta.reasoning
-                yield Event("delta", {"content": delta.content, "reasoning": delta.reasoning})
+        thoughts = source = ""
+        try:
+            async for delta in stream(request):
+                for part in delta.tools:
+                    call = parts.setdefault(part.index, Call())
+                    call.id = part.id or call.id
+                    call.name += part.name if part.name != call.name else ""
+                    call.raw += part.arguments
+                    call.extra |= part.extra
+                cut_off = cut_off or delta.cut_off
+                if delta.thought and turn.content.strip():
+                    yield _aside(turn)
+                if delta.content or delta.reasoning:
+                    turn.content += delta.content
+                    turn.reasoning += delta.reasoning
+                    thoughts, source = thoughts + delta.reasoning, delta.source or source
+                    data = {"content": delta.content, "reasoning": delta.reasoning}
+                    yield Event("delta", data)
+        except TooLong as error:
+            # It follows less than it says, or it counts differently. Leave more out and go on.
+            shorter = min(error.limit or turn.context, turn.context * 3 // 4)
+            while shorter >= SHORTEST and fit(messages, room(shorter))[0] == messages:
+                shorter = shorter * 3 // 4
+            if shorter < SHORTEST:
+                raise
+            turn.context, shortened = shorter, True
+            continue
+        if shortened:
+            learn_length(turn.target, turn.context)
         calls = [parts[i] for i in sorted(parts) if parts[i].name]
-        if not calls and may_call and (calls := written_calls(turn.content, turn.tools)):
-            turn.content = ""
-            yield Event("retract", {})
         if calls and may_call:
-            if turn.content.strip():  # what it said before looking something up is working-out
-                turn.reasoning += ("\n" if turn.reasoning else "") + turn.content.strip() + "\n"
-                yield Event("aside", {"content": turn.content.strip()})
-            said, turn.content = turn.content, ""
+            said = turn.content.strip()
+            if said:  # what it said before looking something up is working-out
+                yield _aside(turn)
+            turn.content = ""
             round_number += 1
             for number, call in enumerate(calls):
                 call.id = f"call{len(turn.steps) + number + 1}"
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": said,
-                    "tool_calls": [
-                        {"id": c.id, "type": "function",
-                         "function": {"name": c.name, "arguments": _valid(c.raw)}}
-                        for c in calls
-                    ],
-                }
-            )  # fmt: skip
+            asked: Json = {
+                "role": "assistant",
+                "content": said,
+                "tool_calls": [
+                    {**c.extra, "id": c.id, "type": "function",
+                     "function": {"name": c.name, "arguments": _valid(c.raw)}}
+                    for c in calls
+                ],
+            }  # fmt: skip
+            if source:  # some models need their own thoughts back to go on from a lookup
+                asked[source] = thoughts
+            messages.append(asked)
             worked = False
             for call in calls:
                 label = _label(call, turn.tools)
@@ -264,7 +281,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             failures = 0 if worked else failures + 1
             continue
         if not turn.content.strip() and turn.steps and not asked_again:
-            asked_again = True  # a small model sometimes goes quiet after a lookup
+            asked_again = True  # some models go quiet after a lookup
             round_number = turn.rounds
             messages.append({"role": "user", "content": ANSWER_NOW})
             continue

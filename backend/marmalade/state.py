@@ -8,11 +8,12 @@ from dataclasses import dataclass, replace
 import anyio
 import anyio.to_thread
 
-from marmalade import engine_key, engines, hardware, sandbox, settings
+from marmalade import config, engine_key, engines, hardware, sandbox, settings
 from marmalade.db import connect
-from marmalade.engine import EngineError, EngineInfo, Target, engine_info
+from marmalade.engine import EngineInfo, engine_info
 from marmalade.money.accounts import connection_row, summary_row
 from marmalade.plan import Abilities, Situation, abilities, plan_engine
+from marmalade.wire import EngineError, Target
 
 LOAD_SECONDS = 300
 
@@ -58,7 +59,7 @@ def _situation(chosen: settings.Settings) -> Situation:
 async def target(chosen: settings.Settings) -> Target:
     """The engine the settings point at, with the key saved for it."""
     if chosen.engine_source == "managed":
-        return Target(chosen.engine_url)
+        return Target(config.engine_url())
     key = await anyio.to_thread.run_sync(engine_key.load, chosen.engine_url)
     return Target(chosen.engine_url, chosen.engine_model, key)
 
@@ -68,8 +69,7 @@ async def now() -> Now:
     situation = await anyio.to_thread.run_sync(_situation, chosen)
     aim = await target(chosen)
     info = await engine_info(aim)
-    if chosen.engine_source == "external" and info.model_id:
-        aim = replace(aim, model=info.model_id)
+    aim = replace(aim, model=info.model_id)
     situation = replace(situation, running_context=info.context if info.online else None)
     able = abilities(chosen, situation)
     # A running engine knows best what its model can do.
@@ -89,11 +89,11 @@ def needs_start(chosen: settings.Settings, online: bool) -> bool:
     return not online
 
 
-async def wait_until_ready(url: str) -> None:
+async def wait_until_ready() -> None:
     """Wait for a model that is loading."""
     deadline = time.monotonic() + LOAD_SECONDS
     while time.monotonic() < deadline:
-        if (await engine_info(Target(url))).online:
+        if (await engine_info(Target(config.engine_url()))).online:
             return
         if not engines.managed():
             raise EngineError(engines.exit_problem() or "The engine stopped before it was ready.")

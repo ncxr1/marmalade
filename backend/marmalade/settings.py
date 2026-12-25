@@ -8,6 +8,7 @@ out in plan.py.
 import json
 import threading
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -38,6 +39,9 @@ class Settings(BaseModel):
         default_factory=config.engine_url
     )
     engine_model: str | None = None  # which one to use, from an engine that offers several
+    engine_models: dict[str, str] = Field(
+        default_factory=dict[str, str]
+    )  # by address, as last used
     model_file: str | None = None
     device: Device = "auto"
     context: Annotated[int, Field(ge=0, le=1_048_576)] = AUTO_CONTEXT
@@ -50,15 +54,28 @@ class Settings(BaseModel):
     code_tool: bool = True
     tool_rounds: Annotated[int, Field(ge=1, le=20)] = 8
 
-    @field_validator("engine_url")
+    @field_validator("engine_url", mode="before")
     @classmethod
-    def _no_trailing_slash(cls, value: str) -> str:
-        return value.rstrip("/")
+    def _tidy_address(cls, value: Any) -> Any:
+        """The base address, however much of it was typed or pasted."""
+        if not isinstance(value, str) or "." not in value and ":" not in value:
+            return value
+        url = value.strip()
+        if "://" not in url:
+            url = ("http://" if is_local(f"http://{url}") else "https://") + url
+        url = url.rstrip("/")
+        for ending in ("/chat/completions", "/models"):
+            url = url.removesuffix(ending)
+        return url if urlsplit(url).path.strip("/") else f"{url.rstrip('/')}/v1"
 
     @field_validator("context")
     @classmethod
     def _usable_context(cls, value: int) -> int:
         return value if value == AUTO_CONTEXT else max(value, 2048)
+
+
+def is_local(url: str) -> bool:
+    return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
 
 
 _lock = threading.RLock()
@@ -90,6 +107,13 @@ def save(settings: Settings) -> None:
 def change(patch: dict[str, Any]) -> Settings:
     """Apply some changes on top of what is saved. Raises ValidationError if one is not valid."""
     with _lock:
-        changed = Settings.model_validate({**load().model_dump(), **patch})
+        before = load()
+        changed = Settings.model_validate({**before.model_dump(), **patch})
+        url = changed.engine_url
+        if url != before.engine_url and "engine_model" not in patch:
+            changed.engine_model = changed.engine_models.get(url)
+        for one in (before, changed):
+            if one.engine_model:
+                changed.engine_models[one.engine_url] = one.engine_model
         save(changed)
         return changed

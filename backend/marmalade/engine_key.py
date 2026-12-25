@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The key for an engine that asks for one, such as an online service.
+"""The keys for engines that ask for one, such as online services.
 
-It is kept with the address it was given for. If the address changes, the key stays behind instead
-of being sent to somebody else.
+Each is kept with the address it was given for and is never sent to another one, so changing the
+address doesn't hand a key to somebody else, and changing it back finds the key again.
 """
 
 import json
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from marmalade import secrets_store
-from marmalade.plan import is_local
+from marmalade.settings import is_local
 
 NAME = "engine-key"
 
@@ -27,26 +28,35 @@ def _safe(url: str) -> bool:
     return url.lower().startswith("https://") or is_local(url)
 
 
+def _all() -> dict[str, str]:
+    try:
+        kept: Any = json.loads(secrets_store.get(NAME) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    keys = {str(place): str(key) for place, key in cast(dict[str, Any], kept).items()}
+    # Before there could be several, the one key was kept as {"for": place, "key": key}.
+    return {keys["for"]: keys["key"]} if set(keys) == {"for", "key"} else keys
+
+
 def save(url: str, key: str) -> None:
     key = key.strip().removeprefix("Bearer ").strip()
     if not key or len(key) > 500 or any(not "!" <= letter <= "~" for letter in key):
         raise KeyProblem("That doesn't look like a key. Copy it again and paste all of it.")
     if not _safe(url):
         raise KeyProblem("The address has to start with https before a key can be sent to it.")
-    secrets_store.put(NAME, json.dumps({"for": _place(url), "key": key}))
+    secrets_store.put(NAME, json.dumps({**_all(), _place(url): key}))
 
 
 def load(url: str) -> str | None:
     """The key for this address, if there is one."""
-    saved = secrets_store.get(NAME)
-    if not saved or not _safe(url):
-        return None
-    try:
-        kept = json.loads(saved)
-        return str(kept["key"]) if kept["for"] == _place(url) else None
-    except (ValueError, KeyError, TypeError):
-        return None
+    return _all().get(_place(url)) if _safe(url) else None
 
 
-def remove() -> None:
-    secrets_store.remove(NAME)
+def remove(url: str) -> None:
+    left = {place: key for place, key in _all().items() if place != _place(url)}
+    if left:
+        secrets_store.put(NAME, json.dumps(left))
+    else:
+        secrets_store.remove(NAME)

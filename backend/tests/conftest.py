@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import chat, hardware, settings
-from marmalade.engine import Delta, EngineError, Request
+from marmalade import chat, engine, hardware, settings
 from marmalade.main import app
 from marmalade.money import market
+from marmalade.wire import Delta, EngineError, Request
 
 Script = Callable[[list[list[Delta]]], list[Request]]
 
@@ -27,6 +27,8 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def offline() -> None:
         raise AssertionError("A test tried to reach the market")
 
+    monkeypatch.setattr(engine, "_manners", {})
+    monkeypatch.setattr(engine, "_lengths", {})
     monkeypatch.setattr(hardware, "memory", memory)
     monkeypatch.setattr(market, "_library", offline)
     return tmp_path

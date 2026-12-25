@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from marmalade import chat, engines
-from marmalade.engine import Delta, Request
+from marmalade.wire import Delta, Request
 
 FAKE_SERVER = """#!/usr/bin/env python3
 import http.server, json, signal, sys
@@ -36,7 +36,9 @@ def free_port() -> int:
 
 
 @pytest.fixture
-def fake_llama(data_dir: Path, client: TestClient) -> Iterator[int]:
+def fake_llama(
+    data_dir: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[int]:
     build = data_dir / "engines" / "llama.cpp" / "llama-b1"
     build.mkdir(parents=True)
     binary = build / "llama-server"
@@ -47,9 +49,8 @@ def fake_llama(data_dir: Path, client: TestClient) -> Iterator[int]:
     (models / "small.gguf").write_bytes(b"x" * 1024)
     (models / "other.gguf").write_bytes(b"x" * 2048)
     port = free_port()
-    client.patch(
-        "/api/settings", json={"engine_url": f"http://127.0.0.1:{port}/v1", "device": "cpu"}
-    )
+    monkeypatch.setenv("MARMALADE_ENGINE_URL", f"http://127.0.0.1:{port}/v1")
+    client.patch("/api/settings", json={"device": "cpu"})
     yield port
     engines.stop()
 
@@ -152,8 +153,13 @@ def test_a_message_starts_the_engine_with_the_settings(
 
 def test_using_another_engine_stops_ours(client: TestClient, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
-    client.patch("/api/settings", json={"engine_source": "external"})
+    online = {"engine_source": "external", "engine_url": "https://one.example/v1"}
+    client.patch("/api/settings", json=online)
     assert not engines.managed()
+    # And back: the address of the other one has nothing to do with ours.
+    client.patch("/api/settings", json={"engine_source": "managed"})
+    assert start(client, "small.gguf") == 202
+    wait_for(client, "running")
 
 
 def test_an_idle_engine_is_stopped(client: TestClient, fake_llama: int) -> None:

@@ -93,7 +93,7 @@ def test_abilities_follow_the_model() -> None:
     plain = Model("p.gguf", "p", 1, ModelFacts("x", 4096, 20, 40000, tools=False, thinking=True))
     able = abilities(chosen, Situation(model=plain))
     assert (able.thinking, able.tools) == (True, False)
-    assert any("tools" in n.text for n in notes(chosen, Situation(model=plain)))
+    assert any("less reliable" in n.text for n in notes(chosen, Situation(model=plain)))
 
 
 def test_the_context_the_engine_reports_wins() -> None:

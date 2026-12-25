@@ -13,10 +13,11 @@ from pydantic import BaseModel, Field
 
 from marmalade import agent, engines, state, store
 from marmalade.db import connect
-from marmalade.engine import EngineError, stream_chat
+from marmalade.engine import stream_chat
 from marmalade.money.accounts import today
 from marmalade.prompts import system_prompt
 from marmalade.tools import Setup, available
+from marmalade.wire import EngineError
 
 router = APIRouter(prefix="/api")
 KEEP_STEPS = 2  # how many earlier answers go back to the model with their lookups
@@ -97,6 +98,8 @@ def _history(messages: list[store.Message]) -> list[dict[str, Any]]:
 
 async def _prepare(conversation_id: str) -> agent.Turn:
     now = await state.now()
+    if now.engine.online and not now.target.model and now.settings.engine_source == "external":
+        raise EngineError("Choose a model first, from the list at the top of a chat.")
     with closing(connect()) as conn:
         conversation = store.get_conversation(conn, conversation_id)
         if conversation is None:
@@ -114,7 +117,8 @@ async def _prepare(conversation_id: str) -> agent.Turn:
         setup=Setup(now.abilities, rows=60 if context >= 16384 else 25),
         rounds=now.settings.tool_rounds,
         temperature=now.settings.temperature,
-        thinking=now.abilities.thinking,
+        thinking=None if now.engine.thinking is False else now.abilities.thinking,
+        tools_in_text=not now.abilities.tools,
         context=context,
         said=[
             (m.content, (m.figures or {}).get("missing", []))
@@ -148,7 +152,7 @@ async def reply_events(conversation_id: str) -> AsyncGenerator[str]:
             except engines.EngineBusy as error:
                 raise EngineError(str(error)) from error
         if engines.managed():
-            await state.wait_until_ready(now.settings.engine_url)
+            await state.wait_until_ready()
         engines.touch()
         turn = await _prepare(conversation_id)
         yield _sse("status", {"text": ""})

@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from marmalade.gguf import ModelFacts
 from marmalade.hardware import MIB, Memory
-from marmalade.settings import AUTO_CONTEXT, Settings
+from marmalade.settings import AUTO_CONTEXT, Settings, is_local
 
 CONTEXT_STEPS = (4096, 8192, 16384, 32768, 65536, 131072)
 AUTO_MAX = 32768  # past this a laptop spends minutes reading the conversation back
@@ -25,10 +25,7 @@ OVERHEAD = 500  # MiB the engine needs beyond the model and the conversation
 LEAVE_RAM = 1500  # MiB kept free so the rest of the computer stays usable
 FALLBACK_KV = 200_000  # bytes per token when the model file doesn't say
 FINANCE_CONTEXT = 8192  # the finance tools and their results need at least this
-
-
-def is_local(url: str) -> bool:
-    return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
+ONLINE_CONTEXT = 32768  # for a service that doesn't say. If it is less, it is learned on the way
 
 
 def away(settings: Settings) -> str | None:
@@ -186,7 +183,7 @@ class Abilities(BaseModel):
     """What is really on, after every setting it depends on is taken into account."""
 
     thinking: bool
-    tools: bool
+    tools: bool  # the model has its own way to call tools. If not, it is told to write them out
     market_data: bool
     code_tool: bool
     auto_sync: bool
@@ -197,6 +194,8 @@ def abilities(settings: Settings, situation: Situation) -> Abilities:
     managed = settings.engine_source == "managed"
     facts = situation.model.facts if managed and situation.model else None
     planned = situation.engine.context if managed and situation.engine else None
+    if not managed:
+        planned = settings.context or (ONLINE_CONTEXT if away(settings) else None)
     return Abilities(
         thinking=settings.thinking and (facts is None or facts.thinking),
         tools=facts is None or facts.tools,
@@ -230,8 +229,8 @@ def notes(settings: Settings, situation: Situation) -> list[Note]:
         if not facts.tools:
             add(
                 "default_mode",
-                "warning",
-                f"{model.name} can't use tools, so Finance mode can't look anything up.",
+                "info",
+                f"{model.name} wasn't made for looking things up, so Finance may be less reliable.",
             )
         if facts.context and settings.context > facts.context:
             add(
@@ -264,13 +263,6 @@ def notes(settings: Settings, situation: Situation) -> list[Note]:
                 "Set to automatic" if settings.context != AUTO_CONTEXT else None,
                 {"context": AUTO_CONTEXT} if settings.context != AUTO_CONTEXT else None,
             )
-    if not managed and not away(settings):
-        add(
-            "engine_source",
-            "info",
-            "Marmalade uses whatever that engine has loaded. Its own model, chip and "
-            "conversation length apply.",
-        )
     if situation.has_holdings and not settings.market_data:
         add(
             "market_data",

@@ -37,6 +37,7 @@ class EngineState(BaseModel):
 class OfferedModel(BaseModel):
     id: str
     name: str
+    context: int | None
     tools: bool | None
     thinking: bool | None
 
@@ -50,9 +51,9 @@ class Everything(BaseModel):
     engine_away: str | None  # who runs the model, if not this computer
     engine_key: bool  # whether a key is saved for the address. The key itself is never shown
     engine_model: str | None  # the one that will be used
-    engine_models: list[OfferedModel]
+    engine_offers: list[OfferedModel]
+    engine_places: list[str]  # other addresses to switch to: used before, or installed here
     engine_build: str | None
-    strata: bool
     model_file: str | None  # the model that will be used
     models: list[ModelOption]
     plan: EnginePlan | None
@@ -118,15 +119,21 @@ async def read_settings() -> Everything:
         engine=_engine(now.settings, now.engine),
         engine_away=away(now.settings),
         engine_key=now.target.key is not None,
-        engine_model=now.target.model,
-        engine_models=[
-            OfferedModel(id=o.id, name=o.name, tools=o.tools, thinking=o.thinking)
+        engine_model=now.target.model if now.settings.engine_source == "external" else None,
+        engine_offers=[
+            OfferedModel(
+                id=o.id, name=o.name, context=o.context, tools=o.tools, thinking=o.thinking
+            )
             for o in now.engine.offers
         ]
         if now.settings.engine_source == "external"
         else [],
         engine_build=build.kind if build else None,
-        strata=engines.strata_installed(),
+        engine_places=[
+            place
+            for place in dict.fromkeys([*now.settings.engine_models, *engines.others()])
+            if place != now.settings.engine_url
+        ],
         model_file=now.situation.model.file if now.situation.model else None,
         models=options,
         plan=now.situation.engine,
@@ -164,7 +171,7 @@ class Key(BaseModel):
 
 @router.put("/engine/key")
 async def save_key(body: Key) -> Everything:
-    """Keep a key for the engine address that is set."""
+    """Keep a key for the address that is set."""
     try:
         engine_key.save(settings.load().engine_url, body.key)
     except engine_key.KeyProblem as error:
@@ -174,7 +181,7 @@ async def save_key(body: Key) -> Everything:
 
 @router.delete("/engine/key")
 async def remove_key() -> Everything:
-    engine_key.remove()
+    engine_key.remove(settings.load().engine_url)
     return await read_settings()
 
 

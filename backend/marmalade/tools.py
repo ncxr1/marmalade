@@ -716,9 +716,7 @@ MARKET = [
 
 
 def available(abilities: Abilities) -> dict[str, Tool]:
-    """The tools the current settings and model allow."""
-    if not abilities.tools:
-        return {}
+    """The tools the current settings allow."""
     tools = [*OWN]
     if abilities.code_tool:
         tools.append(PYTHON)

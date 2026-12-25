@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from marmalade import chat, settings, store
 from marmalade.db import connect
-from marmalade.engine import Delta, EngineError, Request, ToolPart, parse_chunk, parse_props
+from marmalade.engine import parse_props
+from marmalade.wire import Delta, EngineError, Request, ToolPart, parse_chunk
 from tests.conftest import Script
 
 

@@ -10,12 +10,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from marmalade import figures, sandbox, settings, tools
-from marmalade.agent import find_tool, fit, tokens, written_calls
+from marmalade.agent import find_tool, fit, tokens
 from marmalade.calc import CalcError, calculate
 from marmalade.db import connect
-from marmalade.engine import Delta, ToolPart
 from marmalade.money import insights, sample
 from marmalade.plan import Abilities
+from marmalade.wire import Delta, ToolPart
 from tests.conftest import Script
 from tests.test_chat import read_events
 
@@ -130,7 +130,8 @@ def test_tools_follow_the_settings() -> None:
     assert "get_quote" not in tools.available(ABLE)
     more = ABLE.model_copy(update={"market_data": True, "code_tool": True})
     assert {"get_quote", "run_python"} <= set(tools.available(more))
-    assert tools.available(ABLE.model_copy(update={"tools": False})) == {}
+    unable = ABLE.model_copy(update={"tools": False})  # it is told to write its calls instead
+    assert tools.available(unable) == tools.available(ABLE)
 
 
 @pytest.mark.skipif(not sandbox.available(), reason="needs bubblewrap")
@@ -215,15 +216,6 @@ def test_a_model_that_goes_quiet_is_asked_once_more(
     assert seen[2].may_call is False
 
 
-def test_a_call_written_as_text_is_run(client: TestClient, script: Script, money: None) -> None:
-    written = '<tool_call>{"name": "calculate", "arguments": {"expression": "2*21"}}</tool_call>'
-    script([[Delta(content=written)], [Delta(content="It is 42.")]])
-    events, messages = ask(client)
-    assert "retract" in [name for name, _ in events]
-    assert messages[1]["steps"][0]["result"] == "2*21 = 42"
-    assert messages[1]["content"] == "It is 42."
-
-
 def test_figures_that_were_not_looked_up_are_named(
     client: TestClient, script: Script, money: None
 ) -> None:
@@ -293,8 +285,6 @@ def test_tool_names_are_repaired() -> None:
         found = find_tool(name, known)
         assert found is not None and found.name == "get_spending"
     assert find_tool("rm_rf", known) is None
-    assert written_calls('{"name": "rm_rf", "arguments": {}}', known) == []
-    assert written_calls('{"total": 5}', known) == []
 
 
 @pytest.mark.parametrize(

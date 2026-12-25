@@ -1,136 +1,58 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Talking to the engine through its OpenAI-compatible API: llama.cpp, Strata or an online one."""
+"""Talking to whatever runs the model, through the OpenAI-style API that engines and online
+services share. What differs between them is settled in wire.py."""
 
-import json
+import re
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 import anyio
 import httpx2
 
 from marmalade.gguf import template_abilities
-from marmalade.plan import is_local
+from marmalade.settings import is_local
+from marmalade.wire import (
+    Delta,
+    EngineError,
+    Json,
+    Manner,
+    Reader,
+    Request,
+    Target,
+    TooLong,
+    adapt,
+    is_too_long,
+    parse_chunk,
+    service_says,
+    stated_limit,
+    write,
+)
 
-Json = dict[str, Any]
+BUSY = {429, 502, 503, 529}
 BUSY_WAITS = (1.0, 3.0, 6.0)  # seconds between tries when a service says it is too busy
+LONGEST_WAIT = 20.0  # past this it is better to tell the user than to wait
 ASK_AGAIN = 60.0  # seconds before an online service is asked what it offers again
 RETRY = 10.0  # the same, after it didn't answer
 
-
-class EngineError(Exception):
-    """The engine could not be reached or refused the request."""
-
-
-@dataclass
-class ToolPart:
-    """A piece of a tool call. The engine sends the arguments bit by bit."""
-
-    index: int
-    id: str = ""
-    name: str = ""
-    arguments: str = ""
-
-
-@dataclass
-class Delta:
-    content: str = ""
-    reasoning: str = ""
-    tools: list[ToolPart] = field(default_factory=list[ToolPart])
-    cut_off: bool = False  # the reply hit the length limit
-
-
-@dataclass(frozen=True)
-class Target:
-    """Which engine to talk to."""
-
-    url: str
-    model: str | None = None  # by the engine's own name for it, for one that offers several
-    key: str | None = field(default=None, repr=False)
-
-    def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.key}"} if self.key else {}
-
-
-@dataclass(frozen=True)
-class Request:
-    """One question to the engine."""
-
-    target: Target
-    messages: list[Json]
-    temperature: float
-    thinking: bool
-    max_tokens: int
-    tools: list[Json] = field(default_factory=list[Json])
-    may_call: bool = True  # false: the tools are only there for the earlier calls to make sense
-
-    def body(self) -> Json:
-        body: Json = {
-            "messages": self.messages,
-            "stream": True,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "cache_prompt": True,
-            "chat_template_kwargs": {"enable_thinking": self.thinking},
-        }
-        if self.target.model:
-            body["model"] = self.target.model
-        if self.tools:
-            body["tools"] = self.tools
-            body["tool_choice"] = "auto" if self.may_call else "none"
-        return body
-
-
-def parse_chunk(data: str) -> Delta | None:
-    """Turn one streamed `data:` payload into what it adds, if anything."""
-    chunk: Json = json.loads(data)
-    error: Any = chunk.get("error")
-    if error:
-        details = cast(Json, error) if isinstance(error, dict) else {"message": error}
-        raise EngineError(f"The engine stopped: {str(details.get('message'))[:300]}")
-    choices: list[Json] = chunk.get("choices") or []
-    if not choices:
-        return None
-    delta: Json = choices[0].get("delta") or {}
-    calls: list[Json] = delta.get("tool_calls") or []
-    parts = [
-        ToolPart(
-            index=int(call.get("index") or 0),
-            id=str(call.get("id") or ""),
-            name=str(call.get("function", {}).get("name") or ""),
-            arguments=str(call.get("function", {}).get("arguments") or ""),
-        )
-        for call in calls
-    ]
-    found = Delta(
-        content=delta.get("content") or "",
-        reasoning=delta.get("reasoning_content") or delta.get("reasoning") or "",
-        tools=parts,
-        cut_off=choices[0].get("finish_reason") == "length",
-    )
-    return found if found.content or found.reasoning or found.tools or found.cut_off else None
+# What was learned about a model while Marmalade is open: how it takes its questions, and how
+# long a conversation it turned out to follow.
+_manners: dict[tuple[str, str | None, bool | None], Manner] = {}
+_lengths: dict[tuple[str, str | None], int] = {}
 
 
 def _refusal(status: int, body: str, target: Target) -> EngineError:
-    lowered = body.lower()
     if status in (401, 403):
         return EngineError(f"{_key_problem(target)} Go to Settings, Model.")
+    said = service_says(body)
     if status == 429:
         return EngineError(
-            "The service says there are too many requests on your account right now. Try again in "
-            "a moment."
+            f"The service says there are too many requests right now. Try again in a moment. {said}"
         )
-    if "context" in lowered and ("exceed" in lowered or "larger" in lowered):
-        return EngineError(
-            "This chat is too long for the model's conversation length. Start a new chat or "
-            "raise it in Settings, Model."
-        )
-    try:
-        body = str(json.loads(body)["error"]["message"])
-    except (ValueError, KeyError, TypeError):
-        pass
-    return EngineError(f"The engine answered {status}: {body[:300]}")
+    if status in (400, 413, 422, 500) and is_too_long(body):
+        return TooLong(stated_limit(body))
+    return EngineError(f"The engine answered {status}: {said or 'it gave no reason'}")
 
 
 def _key_problem(target: Target) -> str:
@@ -142,36 +64,80 @@ def _key_problem(target: Target) -> str:
 def _unreachable(target: Target) -> str:
     if is_local(target.url):
         return f"Can't reach the engine at {target.url}. Is it running?"
-    return f"Can't reach {target.url}. Check your internet connection."
+    return f"Can't reach {target.url}. Check the address and your internet connection."
+
+
+async def _pieces(response: httpx2.Response) -> AsyncIterator[Delta]:
+    if "application/json" in response.headers.get("content-type", ""):  # it doesn't stream
+        whole = parse_chunk((await response.aread()).decode(errors="replace"))
+        if whole:
+            yield whole
+        return
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").strip()
+        if data == "[DONE]":
+            return
+        piece = parse_chunk(data)
+        if piece:
+            yield piece
 
 
 async def stream_chat(request: Request) -> AsyncIterator[Delta]:
-    target, waits = request.target, iter(BUSY_WAITS)
-    timeout = httpx2.Timeout(connect=5, read=600, write=30, pool=5)
+    """The model's answer as it comes in. If the model turns the request down, it is asked again
+    in a way it takes, and that way is remembered."""
+    target = request.target
+    known = (target.url, target.model, request.thinking)
+    manner = _manners.get(known) or Manner(form="text" if request.tools_in_text else "native")
+    names = {str(tool["function"]["name"]) for tool in request.tools}
+    waits = iter(BUSY_WAITS)
+    timeout = httpx2.Timeout(connect=10, read=600, write=60, pool=10)
     try:
         async with httpx2.AsyncClient(timeout=timeout, headers=target.headers()) as client:
             while True:
+                body = write(request, manner)
+                wait: float | None = None
                 async with client.stream(
-                    "POST", f"{target.url}/chat/completions", json=request.body()
+                    "POST", f"{target.url}/chat/completions", json=body
                 ) as response:
-                    wait = next(waits, None) if response.status_code == 429 else None
-                    if response.status_code != 200 and wait is None:
-                        body = (await response.aread()).decode(errors="replace")
-                        raise _refusal(response.status_code, body, target)
-                    if wait is None:
-                        async for line in response.aiter_lines():
-                            if not line.startswith("data:"):
-                                continue
-                            data = line.removeprefix("data:").strip()
-                            if data == "[DONE]":
-                                return
-                            delta = parse_chunk(data)
-                            if delta is not None:
+                    status = response.status_code
+                    if status == 200:
+                        reader, begun = Reader(names), False
+                        try:
+                            async for piece in _pieces(response):
+                                for delta in reader.read(piece):
+                                    if not begun:
+                                        begun, _manners[known] = True, manner
+                                    yield delta
+                            for delta in reader.end():
                                 yield delta
-                        return
-                await anyio.sleep(wait)
+                            return
+                        except EngineError as error:
+                            if begun:
+                                raise
+                            status, said = 400, str(error)  # a refusal sent as an answer
+                    else:
+                        said = (await response.aread()).decode(errors="replace")
+                        if status in BUSY:
+                            wait = next(waits, None)
+                            asked = response.headers.get("retry-after", "")
+                            if wait is not None and re.fullmatch(r"\d+(\.\d+)?", asked):
+                                wait = max(wait, float(asked))
+                if wait is not None and wait <= LONGEST_WAIT:
+                    await anyio.sleep(wait)
+                    continue
+                changed = adapt(manner, body, status, said)
+                if changed is None:
+                    raise _refusal(status, said, target)
+                manner = changed
     except httpx2.HTTPError as error:
         raise EngineError(_unreachable(target)) from error
+
+
+def learn_length(target: Target, length: int) -> None:
+    """Remember that a model follows no more than this."""
+    _lengths[target.url, target.model] = length
 
 
 @dataclass(frozen=True)
@@ -199,25 +165,57 @@ class EngineInfo:
     problem: str | None = None  # why it isn't online
 
 
-def parse_models(data: Json) -> tuple[Offer, ...]:
+CONTEXT_FIELDS = ("context_length", "max_model_len", "context_window", "max_context_length")
+
+
+def _can(entry: Json, *names: str) -> bool | None:
+    """Whether a model has an ability, from the lists or the yes and no that services give."""
+    listed = [entry.get("capabilities"), entry.get("supported_parameters")]
+    for given in listed:
+        if isinstance(given, list) and given:
+            return any(name in given for name in names)
+        if isinstance(given, dict):
+            answers = [cast(Json, given).get(name) for name in names]
+            stated = [answer for answer in answers if isinstance(answer, bool)]
+            if stated:
+                return any(stated)
+    return None
+
+
+def _writes_text(entry: Json) -> bool:
+    """False for models that make pictures, sound or search vectors, as far as the service says."""
+    architecture = cast(Json, entry.get("architecture") or {})
+    makes = architecture.get("output_modalities")
+    if isinstance(makes, list) and makes and "text" not in makes:
+        return False
+    if _can(entry, "completion_chat", "completion", "chat") is False and isinstance(
+        entry.get("capabilities"), dict
+    ):
+        return False
+    kind = str(entry.get("type") or "").lower()
+    return not any(word in kind for word in ("embed", "image", "audio", "rerank", "moderation"))
+
+
+def parse_models(data: Any) -> tuple[Offer, ...]:
     """The models in the engine's /models answer. A file is named without its folder and ending."""
+    listed: Any = cast(Json, data).get("data") if isinstance(data, dict) else data
     found: list[Offer] = []
-    listed: list[Json] = data.get("data") or []
-    for entry in listed:
-        model_id = str(entry.get("id") or "")
+    for entry in cast(list[Any], listed) if isinstance(listed, list) else []:
+        if not isinstance(entry, dict) or not _writes_text(cast(Json, entry)):
+            continue
+        one = cast(Json, entry)
+        model_id = str(one.get("id") or "")
         name = model_id.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".gguf")
         if not name:
             continue
-        context, can = entry.get("context_length"), entry.get("capabilities")
-        abilities = cast(Json, can) if isinstance(can, dict) else {}
-        tools, thinking = abilities.get("tools"), abilities.get("reasoning")
+        lengths = (one.get(key) for key in CONTEXT_FIELDS)
         found.append(
             Offer(
                 model_id,
-                name,
-                context if isinstance(context, int) and context > 0 else None,
-                tools if isinstance(tools, bool) else None,
-                thinking if isinstance(thinking, bool) else None,
+                str(one.get("display_name") or name),
+                next((n for n in lengths if isinstance(n, int) and n > 0), None),
+                _can(one, "tools", "function_calling", "tool_use"),
+                _can(one, "reasoning", "thinking", "reasoning_effort"),
             )
         )
     return tuple(found)
@@ -245,9 +243,17 @@ async def _ask(target: Target) -> EngineInfo:
             response = await client.get(f"{target.url}/models")
             if response.status_code in (401, 403):
                 return EngineInfo(problem=_key_problem(target))
+            if response.status_code in (404, 405, 501):  # it keeps no list
+                return EngineInfo(online=True, model=target.model, model_id=target.model)
             if response.status_code != 200:
                 return EngineInfo(problem=f"{target.url} answered {response.status_code}.")
-            offers = parse_models(response.json())
+            try:
+                offers = parse_models(response.json())
+            except ValueError:
+                return EngineInfo(
+                    problem=f"Something answers at {target.url}, but it doesn't offer models. "
+                    "Check the address."
+                )
             if local:
                 try:  # only llama.cpp has this one
                     props = await client.get(f"{target.url.removesuffix('/v1')}/props")
@@ -255,11 +261,14 @@ async def _ask(target: Target) -> EngineInfo:
                         context, template = parse_props(props.json())
                 except (httpx2.HTTPError, ValueError, AttributeError):
                     pass
-    except (httpx2.HTTPError, ValueError, AttributeError):
+    except (httpx2.HTTPError, httpx2.InvalidURL):
         return EngineInfo(problem=_unreachable(target))
-    if not offers:
-        return EngineInfo(online=True)
-    used = next((o for o in offers if o.id == target.model), offers[0])
+    used = next((offer for offer in offers if offer.id == target.model), None)
+    if used is None and len(offers) == 1:
+        used = offers[0]
+    if used is None:  # nothing chosen yet, or an engine without a list
+        model = None if offers else target.model
+        return EngineInfo(online=True, model=model, model_id=model, offers=offers)
     tools, thinking = template_abilities(template) if template else (used.tools, used.thinking)
     return EngineInfo(True, used.name, context or used.context, tools, thinking, used.id, offers)
 
@@ -275,9 +284,13 @@ async def engine_info(target: Target) -> EngineInfo:
     """
     global _latest
     if is_local(target.url):
-        return await _ask(target)
-    if _latest and _latest[0] == target and time.monotonic() < _latest[1]:
-        return _latest[2]
-    info = await _ask(target)
-    _latest = (target, time.monotonic() + (ASK_AGAIN if info.online else RETRY), info)
+        info = await _ask(target)
+    elif _latest and _latest[0] == target and time.monotonic() < _latest[1]:
+        info = _latest[2]
+    else:
+        info = await _ask(target)
+        _latest = (target, time.monotonic() + (ASK_AGAIN if info.online else RETRY), info)
+    learned = _lengths.get((target.url, info.model_id))
+    if learned and learned < (info.context or learned + 1):
+        return replace(info, context=learned)
     return info

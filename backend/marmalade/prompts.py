@@ -61,7 +61,7 @@ def system_prompt(
     abilities: Abilities,
     today: date,
 ) -> str:
-    finance = mode == "finance" and abilities.tools
+    finance = mode == "finance"
     parts = [FINANCE if finance else CHAT, LENGTHS[settings.reply_length]]
     if not away(settings):
         parts.insert(1, HOME)

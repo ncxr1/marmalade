@@ -77,7 +77,7 @@ function Composer({
             type="button"
             className="mode"
             aria-pressed={finance}
-            title={
+            data-tip={
               finance
                 ? "Finance is on: it can look things up in your accounts"
                 : "Turn on Finance to ask about your own accounts"
@@ -92,7 +92,7 @@ function Composer({
           type="submit"
           className="send"
           aria-label={busy ? "Stop" : "Send"}
-          title={busy ? "Stop" : "Send"}
+          data-tip={busy ? "Stop" : "Send"}
           disabled={!busy && !text.trim()}
         >
           {busy ? <i /> : <Icon name="up" size={18} />}
@@ -103,24 +103,23 @@ function Composer({
 }
 
 /** Says what stands in the way of an answer, with the button that fixes it. */
-function Hurdle({ finance }: { finance: boolean }) {
+function Hurdle() {
   const { all, engine, open } = useSettings();
   if (!all || !engine) return null;
   const outside = all.settings.engine_source === "external";
   let text = "";
   if (outside && engine.state !== "running") {
     text = engine.error ?? `Nothing is answering at ${all.settings.engine_url}.`;
-  }
+  } else if (outside && !engine.model) text = "Choose a model to start chatting.";
   else if (engine.state === "failed") text = "The model stopped by itself. Your next message starts it again.";
   else if (!outside && engine.state === "stopped") {
-    if (!all.engine_build) text = "llama.cpp isn't installed, so there is nothing to run a model with.";
+    if (!all.engine_build) text = "The engine that runs models on this computer isn't installed.";
     else if (!all.models.length) text = "There is no model yet.";
     else if (!all.model_file) text = "Choose a model to start chatting.";
   }
   if (!text && !outside && (engine.state === "stopped" || engine.restart) && all.plan && !all.plan.fits) {
     text = all.plan.problem ?? all.plan.summary;
   }
-  if (!text && finance && !all.abilities.tools) text = "This model can't use tools, so Finance can't look anything up.";
   if (!text) return null;
   return (
     <p className="hurdle">
@@ -172,7 +171,7 @@ export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCr
 
   const composer = (
     <div className="composer-area">
-      <Hurdle finance={mode === "finance"} />
+      <Hurdle />
       {problem && <p className="problem">{problem}</p>}
       <Composer
         busy={busy}

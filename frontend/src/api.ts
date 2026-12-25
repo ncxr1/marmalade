@@ -176,6 +176,7 @@ export interface Settings {
   engine_source: "managed" | "external";
   engine_url: string;
   engine_model: string | null;
+  engine_models: Record<string, string>; // by address, as last used
   model_file: string | null;
   device: "auto" | "gpu" | "cpu";
   context: number;
@@ -231,9 +232,15 @@ export interface Everything {
   engine_away: string | null; // who runs the model, if not this computer
   engine_key: boolean;
   engine_model: string | null;
-  engine_models: { id: string; name: string; tools: boolean | null; thinking: boolean | null }[];
+  engine_offers: {
+    id: string;
+    name: string;
+    context: number | null;
+    tools: boolean | null;
+    thinking: boolean | null;
+  }[];
+  engine_places: string[]; // other addresses to switch to
   engine_build: string | null;
-  strata: boolean;
   model_file: string | null;
   models: ModelOption[];
   plan: { fits: boolean; device: string; context: number; needed: number; summary: string; problem: string | null } | null;

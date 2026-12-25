@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from marmalade import hardware, settings
-from marmalade.config import data_dir
+from marmalade.config import data_dir, engine_url
 from marmalade.gguf import model_facts
 from marmalade.plan import EnginePlan, Model, plan_engine
 
@@ -43,7 +43,6 @@ class Running:
     context: int
     gpu_layers: int
     device: str
-    url: str
     needed: int  # MiB of memory it takes
 
 
@@ -147,8 +146,6 @@ def restart_reason(chosen: settings.Settings) -> str | None:
         return None
     if chosen.model_file and chosen.model_file != live.model:
         return "A different model is chosen."
-    if chosen.engine_url != live.url:
-        return "The engine address changed."
     if chosen.device == "cpu" and live.device != "cpu":
         return "It is still running on the graphics card."
     if chosen.device == "gpu" and live.device == "cpu":
@@ -225,11 +222,11 @@ def start(model_file: str | None = None) -> EnginePlan:
         plan = plan_engine(model, chosen, hardware.memory(fresh=True))
         if not plan.fits:
             raise EngineBusy(plan.problem or "That model does not fit.")
-        port = _port(chosen.engine_url)
+        port = _port(engine_url())
         if _port_in_use(port):
             raise EngineBusy(
                 f"Something else is already using port {port}, probably an engine you started "
-                "yourself. Stop it, or tell Marmalade to use it in Settings, Engine."
+                "yourself. Stop it, or tell Marmalade to use it in Settings, Model."
             )
 
         environment = dict(os.environ)
@@ -245,13 +242,13 @@ def start(model_file: str | None = None) -> EnginePlan:
                 env=environment,
                 start_new_session=True,
             )
-        _running = Running(
-            model.file, plan.context, plan.gpu_layers, plan.device, chosen.engine_url, plan.needed
-        )
+        _running = Running(model.file, plan.context, plan.gpu_layers, plan.device, plan.needed)
         touch()
         settings.change({"model_file": model.file, "engine_source": "managed"})
         return plan
 
 
-def strata_installed() -> bool:
-    return shutil.which("strata") is not None or (Path.home() / ".local/bin/strata").is_file()
+def others() -> list[str]:
+    """Addresses of engines that are installed here and that the user starts themself."""
+    strata = shutil.which("strata") or (Path.home() / ".local/bin/strata").is_file()
+    return ["http://127.0.0.1:8089/v1"] if strata else []

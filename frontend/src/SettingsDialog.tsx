@@ -7,9 +7,10 @@ import type { Connection, Everything, Settings } from "./api";
 import { ago, gigabytes, tokens } from "./format";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
+import { canThink, offered, place } from "./models";
 import { useSettings } from "./settingsContext";
 import type { Section } from "./settingsContext";
-import { Choice, Confirm, Dialog, IconButton, Switch } from "./ui";
+import { Choice, Confirm, Dialog, IconButton, Select, Switch } from "./ui";
 
 const SECTIONS: readonly (readonly [Section, string, IconName])[] = [
   ["general", "General", "settings"],
@@ -122,8 +123,9 @@ function General({ all: { settings }, change }: PartProps) {
   );
 }
 
-function ChatPart({ all: { settings, models, model_file }, change }: PartProps) {
-  const canThink = models.find((m) => m.file === model_file)?.thinking !== false;
+function ChatPart({ all, change }: PartProps) {
+  const { settings } = all;
+  const able = canThink(all) !== false;
   return (
     <>
       <Row title="Answer length">
@@ -142,11 +144,11 @@ function ChatPart({ all: { settings, models, model_file }, change }: PartProps) 
           onChange={(style) => change({ temperature: { precise: 0.3, balanced: 0.7, creative: 1 }[style] })}
         />
       </Row>
-      <Row title="Think first" setting="thinking" text="The model works a question out before answering. Slower.">
+      <Row title="Think first" setting="thinking" text={able ? "The model works a question out before answering. Slower." : "The model you use now can't do this."}>
         <Switch
           label="Think first"
-          checked={settings.thinking && canThink}
-          disabled={!canThink}
+          checked={settings.thinking && able}
+          disabled={!able}
           onChange={(thinking) => change({ thinking })}
         />
       </Row>
@@ -216,10 +218,6 @@ function EngineRow({ all }: { all: Everything }) {
   );
 }
 
-const STRATA = "http://127.0.0.1:8089/v1";
-const DIGBY = { engine_url: "https://api.cql.ca/v1", engine_model: "Digby-Dart-1" };
-const DIGBY_KEYS = "https://app.cql.ca/account/keys";
-
 function KeyRow({ all }: { all: Everything }) {
   const { refresh } = useSettings();
   const [key, setKey] = useState("");
@@ -232,25 +230,16 @@ function KeyRow({ all }: { all: Everything }) {
       })
       .catch((error: Error) => setProblem(error.message))
       .finally(refresh);
-  const place = all.key_place === "keyring" ? "your system's keyring" : "a private file in the data folder";
+  const kept = all.key_place === "keyring" ? "your system's keyring" : "a private file in the data folder";
   return (
     <Row
       title="Key"
       stacked={!all.engine_key}
       text={
         <>
-          {all.engine_key ? (
-            `Saved in ${place}. It is only ever sent to this address.`
-          ) : all.settings.engine_url === DIGBY.engine_url ? (
-            <>
-              <a href={DIGBY_KEYS} target="_blank" rel="noreferrer">
-                Get a key from CQL
-              </a>{" "}
-              and paste it here. It is kept in {place}.
-            </>
-          ) : (
-            `Only if it asks for one. It is kept in ${place}.`
-          )}
+          {all.engine_key
+            ? `Saved in ${kept}. It is only ever sent to this address.`
+            : `Online services give you one. It is kept in ${kept} and only sent to this address.`}
           {problem && <span className="problem">{problem}</span>}
         </>
       }
@@ -285,62 +274,83 @@ function KeyRow({ all }: { all: Everything }) {
   );
 }
 
-function OwnEngine({ all, change }: PartProps) {
-  const { settings, engine_models: offers } = all;
+function Elsewhere({ all, change }: PartProps) {
+  const { settings, engine_offers: offers, engine_places: places } = all;
   const engine = useSettings().engine ?? all.engine;
+  const running = engine.state === "running";
   return (
     <>
       <Row
-        title="Its address"
+        title="Address"
         setting="engine_url"
         stacked
         text={
           <>
-            Any engine with an OpenAI-style address works.{" "}
-            <button type="button" className="text-button" onClick={() => change(DIGBY)}>
-              Use Digby from CQL
-            </button>
-            {all.strata && (
-              <>
-                {" or "}
-                <button type="button" className="text-button" onClick={() => change({ engine_url: STRATA })}>
-                  Strata on this computer
+            Any service or engine with an OpenAI-style address works.
+            {places.length > 0 && " Switch to "}
+            {places.map((url, n) => (
+              <span key={url}>
+                {n > 0 && (n === places.length - 1 ? " or " : ", ")}
+                <button type="button" className="text-button" onClick={() => change({ engine_url: url })}>
+                  {place(url)}
                 </button>
-              </>
-            )}
+              </span>
+            ))}
+            {places.length > 0 && "."}
           </>
         }
       >
         <TextSetting
           key={settings.engine_url}
-          label="Engine address"
+          label="Address"
           value={settings.engine_url}
           onSave={(engine_url) => change({ engine_url })}
         />
       </Row>
-      <KeyRow key={settings.engine_url} all={all} />
+      <KeyRow key={`key ${settings.engine_url}`} all={all} />
       <Row
         title="Model"
+        stacked={running && !offers.length}
         text={
-          engine.state === "running"
-            ? `Connected${engine.context ? `, with room for a ${tokens(engine.context)} conversation` : ""}.`
-            : (engine.error ?? "Not connected.")
+          !running
+            ? (engine.error ?? "Not connected.")
+            : !offers.length
+              ? "It doesn't list its models. Type the name of the one to use."
+              : engine.model
+                ? `Connected${engine.context ? `, with room for a ${tokens(engine.context)} conversation` : ""}.`
+                : "Connected. Choose which model to use."
         }
       >
-        {offers.length > 1 && (
-          <select
-            aria-label="Model"
-            value={all.engine_model ?? ""}
-            onChange={(event) => change({ engine_model: event.target.value })}
-          >
-            {offers.map((offer) => (
-              <option key={offer.id} value={offer.id}>
-                {offer.name}
-              </option>
-            ))}
-          </select>
+        {offers.length > 0 && (
+          <Select
+            label="Model"
+            value={all.engine_model}
+            options={offered(offers)}
+            onChange={(engine_model) => change({ engine_model })}
+          />
+        )}
+        {running && !offers.length && (
+          <TextSetting
+            key={settings.engine_model ?? ""}
+            label="Model"
+            value={settings.engine_model ?? ""}
+            onSave={(engine_model) => change({ engine_model: engine_model.trim() || null })}
+          />
         )}
       </Row>
+      {running && all.engine.context === null && (
+        <Row
+          title="Conversation length"
+          text="How much of a chat the model can keep in mind. This one doesn't say, so set it if you know it."
+        >
+          <Select
+            label="Conversation length"
+            value={settings.context}
+            options={[[0, "Automatic"], ...[...LENGTHS, 262144, 1048576].map((n) => [n, tokens(n)] as const)]}
+            onChange={(context) => change({ context })}
+          />
+        </Row>
+      )}
     </>
   );
 }
@@ -355,18 +365,22 @@ function ModelPart({ all, change }: PartProps) {
   return (
     <>
       <Row
-        title="Run models with"
+        title="Where the model runs"
         setting="engine_source"
-        text={own ? "Marmalade starts and stops llama.cpp for you." : "One you started yourself, or an online service."}
+        text={
+          own
+            ? "On this computer. Marmalade starts and stops it for you."
+            : "With an online service, or an engine you started yourself."
+        }
       >
         <Choice
-          label="Run models with"
+          label="Where the model runs"
           value={settings.engine_source}
-          options={[["managed", "Marmalade"], ["external", "Another engine"]]}
+          options={[["managed", "In Marmalade"], ["external", "Somewhere else"]]}
           onChange={(engine_source) => change({ engine_source })}
         />
       </Row>
-      {!own && <OwnEngine all={all} change={change} />}
+      {!own && <Elsewhere all={all} change={change} />}
       {own && (
         <>
           <Row
@@ -383,19 +397,12 @@ function ModelPart({ all, change }: PartProps) {
             }
           >
             {models.length > 0 && (
-              <select
-                aria-label="Model"
-                value={all.model_file ?? ""}
-                onChange={(event) => change({ model_file: event.target.value })}
-              >
-                {!all.model_file && <option value="">Choose…</option>}
-                {models.map((model) => (
-                  <option key={model.file} value={model.file}>
-                    {model.name}
-                    {model.fits ? "" : " (doesn't fit)"}
-                  </option>
-                ))}
-              </select>
+              <Select
+                label="Model"
+                value={all.model_file}
+                options={models.map((model) => [model.file, model.fits ? model.name : `${model.name} (doesn't fit)`])}
+                onChange={(model_file) => change({ model_file })}
+              />
             )}
           </Row>
           <EngineRow all={all} />
@@ -420,18 +427,15 @@ function ModelPart({ all, change }: PartProps) {
             setting="context"
             text="How much of a chat the model can keep in mind. Automatic picks the longest that fits in memory."
           >
-            <select
-              aria-label="Conversation length"
+            <Select
+              label="Conversation length"
               value={settings.context}
-              onChange={(event) => change({ context: Number(event.target.value) })}
-            >
-              <option value={0}>Automatic{plan?.fits && !settings.context ? ` (${tokens(plan.context)})` : ""}</option>
-              {lengths.map((n) => (
-                <option key={n} value={n}>
-                  {tokens(n)}
-                </option>
-              ))}
-            </select>
+              options={[
+                [0, `Automatic${plan?.fits && !settings.context ? ` (${tokens(plan.context)})` : ""}`],
+                ...lengths.map((n) => [n, tokens(n)] as const),
+              ]}
+              onChange={(context) => change({ context })}
+            />
           </Row>
           <Row title="Start with Marmalade" text="Loads the model as soon as the app opens, so the first answer is faster.">
             <Switch
@@ -441,17 +445,12 @@ function ModelPart({ all, change }: PartProps) {
             />
           </Row>
           <Row title="Stop when not used" text="Gives the memory back. The next message starts the model again.">
-            <select
-              aria-label="Stop when not used"
+            <Select
+              label="Stop when not used"
               value={settings.stop_when_idle}
-              onChange={(event) => change({ stop_when_idle: Number(event.target.value) })}
-            >
-              {[...new Set([...IDLE, settings.stop_when_idle])].map((n) => (
-                <option key={n} value={n}>
-                  {n ? `After ${n} minutes` : "Never"}
-                </option>
-              ))}
-            </select>
+              options={[...new Set([...IDLE, settings.stop_when_idle])].map((n) => [n, n ? `After ${n} minutes` : "Never"])}
+              onChange={(stop_when_idle) => change({ stop_when_idle })}
+            />
           </Row>
         </>
       )}
@@ -508,19 +507,12 @@ function Finance({
         <Switch label="Run calculations as code" checked={settings.code_tool} onChange={(code_tool) => change({ code_tool })} />
       </Row>
       <Row title="Lookups per answer" text="How many times it may go back for more before it has to answer.">
-        <select
-          aria-label="Lookups per answer"
+        <Select
+          label="Lookups per answer"
           value={settings.tool_rounds}
-          onChange={(event) => change({ tool_rounds: Number(event.target.value) })}
-        >
-          {[...new Set([4, 8, 12, 20, settings.tool_rounds])]
-            .sort((a, b) => a - b)
-            .map((n) => (
-              <option key={n} value={n}>
-                Up to {n}
-              </option>
-            ))}
-        </select>
+          options={[...new Set([4, 8, 12, 20, settings.tool_rounds])].sort((a, b) => a - b).map((n) => [n, `Up to ${n}`])}
+          onChange={(tool_rounds) => change({ tool_rounds })}
+        />
       </Row>
       {asking && (
         <Confirm

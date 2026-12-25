@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""An online engine: its key, its models and what it is told. A small server stands in for it."""
+"""An online service: its key, its models and what it is told. A small server stands in for it."""
 
 import json
 import threading
@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import engine, engine_key, plan, settings
+from marmalade import engine, engine_key, plan, secrets_store, settings, wire
 from marmalade.settings import Settings
 from tests.test_chat import new_conversation, read_events
 
@@ -103,7 +103,7 @@ def test_a_key_connects_and_is_never_shown(
     saved = client.put("/api/engine/key", json={"key": f"  {KEY}\n"})
     after = saved.json()
     assert after["engine_key"] and after["engine"]["state"] == "running"
-    assert [m["id"] for m in after["engine_models"]] == ["Big-One", "Plain-One"]
+    assert [m["id"] for m in after["engine_offers"]] == ["Big-One", "Plain-One"]
     assert KEY not in saved.text and KEY not in client.get("/api/settings").text
     assert KEY not in (data_dir / "settings.json").read_text()
 
@@ -118,7 +118,10 @@ def test_the_chosen_model_is_used_with_its_own_abilities(
     client: TestClient, service: Service
 ) -> None:
     client.put("/api/engine/key", json={"key": KEY})
-    first = client.patch("/api/settings", json={"thinking": True}).json()
+    none = client.patch("/api/settings", json={"thinking": True}).json()
+    assert none["engine_model"] is None and none["engine"]["state"] == "running"
+    assert "Choose a model" in ask(client)["error"]["message"]
+    first = client.patch("/api/settings", json={"engine_model": "Big-One"}).json()
     assert first["engine_model"] == "Big-One" and first["engine"]["context"] == 100_000
     assert first["abilities"]["tools"] and first["abilities"]["thinking"]
     second = client.patch("/api/settings", json={"engine_model": "Plain-One"}).json()
@@ -132,6 +135,7 @@ def test_a_busy_service_is_tried_again(
     client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client.put("/api/engine/key", json={"key": KEY})
+    client.patch("/api/settings", json={"engine_model": "Big-One"})
     monkeypatch.setattr(engine, "BUSY_WAITS", (0.0, 0.0))
     service.busy = 2
     assert "done" in ask(client)
@@ -150,6 +154,59 @@ def test_an_online_service_is_not_asked_every_few_seconds(
     assert service.lists == 1
 
 
+def test_each_address_has_its_own_key(data_dir: Path) -> None:
+    engine_key.save("https://one.example/v1", KEY)
+    engine_key.save("https://two.example/v1", "second-key")
+    assert engine_key.load("https://one.example/v1") == KEY
+    assert engine_key.load("https://two.example/v1") == "second-key"
+    engine_key.remove("https://two.example/v1")
+    assert engine_key.load("https://one.example/v1") == KEY
+    engine_key.remove("https://one.example/v1")
+    assert engine_key.load("https://one.example/v1") is None
+
+
+def test_a_key_saved_before_there_could_be_several_still_works(data_dir: Path) -> None:
+    old = json.dumps({"for": "https://one.example", "key": KEY})
+    secrets_store.put(engine_key.NAME, old)
+    assert engine_key.load("https://one.example/v1") == KEY
+    engine_key.save("https://two.example/v1", "second-key")
+    assert engine_key.load("https://one.example/v1") == KEY
+
+
+def test_an_address_saved_by_an_older_version_is_remembered_too(data_dir: Path) -> None:
+    old = {"engine_url": "https://one.example/v1", "engine_model": "a"}
+    (data_dir / "settings.json").write_text(json.dumps(old))
+    assert settings.change({"engine_url": "https://two.example/v1"}).engine_model is None
+    assert settings.change({"engine_url": "https://one.example/v1"}).engine_model == "a"
+
+
+def test_each_address_remembers_its_model(client: TestClient) -> None:
+    def change(**patch: str) -> Any:
+        return client.patch("/api/settings", json=patch).json()
+
+    change(engine_source="external", engine_url="http://127.0.0.1:9/v1", engine_model="a")
+    second = change(engine_url="http://localhost:9/v1")
+    assert second["settings"]["engine_model"] is None
+    assert "http://127.0.0.1:9/v1" in second["engine_places"]
+    change(engine_model="b")
+    assert change(engine_url="http://127.0.0.1:9/v1")["settings"]["engine_model"] == "a"
+    assert change(engine_url="http://localhost:9/v1")["settings"]["engine_model"] == "b"
+
+
+@pytest.mark.parametrize(
+    ("typed", "address"),
+    [
+        ("api.one.example", "https://api.one.example/v1"),
+        ("https://api.one.example/", "https://api.one.example/v1"),
+        (" https://api.one.example/v1/chat/completions ", "https://api.one.example/v1"),
+        ("https://one.example/v1beta/openai/", "https://one.example/v1beta/openai"),
+        ("localhost:1234", "http://localhost:1234/v1"),
+    ],
+)
+def test_an_address_can_be_typed_loosely(typed: str, address: str) -> None:
+    assert Settings.model_validate({"engine_url": typed}).engine_url == address
+
+
 def test_a_key_stays_with_its_address(data_dir: Path) -> None:
     engine_key.save("https://one.example/v1", KEY)
     assert engine_key.load("https://one.example/v2") == KEY
@@ -160,7 +217,7 @@ def test_a_key_stays_with_its_address(data_dir: Path) -> None:
     for bad in ("", "two words", "é" * 20, "x" * 501):
         with pytest.raises(engine_key.KeyProblem):
             engine_key.save("https://one.example/v1", bad)
-    assert KEY not in repr(engine.Target("https://one.example/v1", None, KEY))
+    assert KEY not in repr(wire.Target("https://one.example/v1", None, KEY))
 
 
 def test_the_assistant_only_says_it_is_private_when_it_is(client: TestClient) -> None:
