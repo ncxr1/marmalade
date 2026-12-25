@@ -1,6 +1,7 @@
 <p align="center"><img src="assets/logo.svg" alt="Marmalade" width="120"></p>
 
 # Marmalade
+**Your money, smarter.**
 
 An AI chat app with a finance harness, for personal finance and investment research. It runs on your own computer, with a local model or an online one you choose, and keeps your financial data encrypted on your machine.
 
@@ -10,8 +11,8 @@ An AI chat app with a finance harness, for personal finance and investment resea
 
 - **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or at any online service with an OpenAI-style address. It works out how each model likes to be asked, so none of them needs special settings.
 - **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, bills and every transaction.
-- **Follows your investments.** Holdings, gains, how concentrated you are, and how it all moved against the S&P 500. You can type in holdings your brokerage doesn't share.
-- **Answers from your data, not from guesses.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
+- **Follows your investments.** Holdings, gains, how concentrated you are, and how it all moved against the market. You can type in holdings your brokerage doesn't share.
+- **Answers from your data.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
 - **Checks its figures.** Amounts in an answer that can't be traced to something the model looked up are pointed out.
 
 What Marmalade promises about your data is on one page: [Privacy principles](docs/privacy.md). How the pieces fit is in [Architecture](docs/architecture.md).
