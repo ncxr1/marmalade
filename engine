@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Temporary: start the local llama.cpp engine by hand on http://127.0.0.1:8081.
-# The engine manager (MAR-17) will replace this.
+# Optional: start llama.cpp by hand on http://127.0.0.1:8081. Marmalade normally does this itself.
 #
 # Runs on the CPU by default: on this laptop the GPU's memory clock is stuck at 810 MHz
 # (NVIDIA P5 state with the software power cap on), which makes the GPU about 2.5x slower

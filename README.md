@@ -4,15 +4,15 @@
 
 An AI chat app with a finance harness, for personal finance and investment research. It runs on your own computer, with a local model, and your financial data stays on your machine.
 
-> **Status: early development.** You can chat with a local model and your conversations are saved. The engine manager, the encrypted database and the finance tools are planned and not built yet. See [what's built and what isn't](#status).
+> **Status: early development.** Chat, finance mode, SimpleFIN and the Money and Portfolio pages work. See [what's built and what isn't](#status).
 
-## What it will do
+## What it does
 
-- **Chat with a local model.** [llama.cpp](https://github.com/ggml-org/llama.cpp) is the default engine, and [Strata](https://github.com/Niko1221/Strata) is supported as an alternative. Only one runs at a time.
-- **Know your money.** Import accounts and transactions from OFX, QFX and CSV files, and later pull them from SimpleFIN. Everything is stored in an encrypted database on your machine.
-- **Answer from your data, not from guesses.** The model gets tools, starting with read-only SQL over your own data, and shows the query it ran.
-- **Show its work.** Answers can come back as real tables and charts.
-- **Research markets and companies** with price and filing data, with sources shown.
+- **Chats with a local model.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata).
+- **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, bills and every transaction.
+- **Follows your investments.** Holdings, gains, how concentrated you are, and how it all moved against the S&P 500. You can type in holdings your brokerage doesn't share.
+- **Answers from your data, not from guesses.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
+- **Checks its figures.** Amounts in an answer that don't match anything the model looked up are pointed out.
 
 What Marmalade promises about your data is on one page: [Privacy principles](docs/privacy.md). How the pieces fit is in [Architecture](docs/architecture.md).
 
@@ -26,7 +26,11 @@ cd marmalade
 ./start
 ```
 
-Then open <http://127.0.0.1:8000>. Until the engine manager exists, start the model yourself in another terminal with `./engine` (see the script for what it expects). Ctrl+C stops either one.
+Then open <http://127.0.0.1:8000>. Ctrl+C stops it.
+
+To chat you need two things in `~/.local/share/marmalade`: a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) unpacked in `engines/llama.cpp/`, and a GGUF model in `models/`. Choose the model at the top of the chat and it loads with your first message. For Finance mode, pick a model that can use tools; the menu says which ones can.
+
+To look around without connecting a bank, open Money and choose the sample data.
 
 | Command | What it does |
 | --- | --- |
@@ -40,13 +44,18 @@ Then open <http://127.0.0.1:8000>. Until the engine manager exists, start the mo
 
 | Piece | State |
 | --- | --- |
-| Backend (FastAPI) and frontend (React) skeleton | Built |
-| Streaming chat and saved conversations | Built (saved in a plain, not yet encrypted, local file) |
-| Local checks (`./check`) and commit hook | Built |
-| Engine manager (llama.cpp, Strata) | Planned |
-| Encrypted database | Planned |
+| Streaming chat with saved, searchable conversations | Built |
+| Settings that follow the model, memory and engine | Built |
+| Engine manager for llama.cpp | Built |
+| Strata and other engines, started by you | Built |
+| Encrypted database, key in the system keyring | Built |
+| SimpleFIN | Built |
+| Money page: spending, budgets, bills, transactions | Built |
+| Portfolio page: holdings, gains, performance | Built |
+| Finance mode: tools, tables, charts, figure checks | Built |
+| Downloading engines and models from inside the app | Planned |
 | File import (OFX, QFX, CSV) | Planned |
-| Finance tools, tables and charts | Planned |
+| Saving charts to a page | Planned |
 
 ## Contributing
 
