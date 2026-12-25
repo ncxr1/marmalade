@@ -28,6 +28,8 @@ cd marmalade
 
 Then open <http://127.0.0.1:8000>. Ctrl+C stops it.
 
+On Linux you can have it as a desktop app instead: `./app install` adds Marmalade to your app menu and desktop. It opens in its own window and stops when you close it. The window needs Chrome, Chromium, Brave or Edge.
+
 For an online model, open Settings, Model, and choose Somewhere else. Fill in the address of the service, paste your key and pick a model. Each address keeps its own key and model, so you can switch between them.
 
 To run a model on your own computer you need two things in `~/.local/share/marmalade`: a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) unpacked in `engines/llama.cpp/`, and a GGUF model in `models/`. Choose the model at the top of the chat and it loads with your first message. For Finance mode, pick a model that can use tools. Others are told to write their lookups out as text, which is less reliable; the menu says which ones those are.
@@ -37,6 +39,7 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Command | What it does |
 | --- | --- |
 | `./start` | Builds the frontend and runs everything as one local process on port 8000. |
+| `./app` | Opens Marmalade in its own window. |
 | `./dev` | Development mode with auto-reload. Open <http://127.0.0.1:5173>. |
 | `./check` | Runs every lint, type check and test. |
 
