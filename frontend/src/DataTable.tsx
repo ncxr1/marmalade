@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Cell, TableView } from "./api";
 import { HIDDEN, cell, download, label, toCsv } from "./format";
 import { useHidden } from "./privacy";
-import { Icon } from "./icons";
+import { IconButton, SearchBox } from "./ui";
 
 const FEW = 8;
 
@@ -35,23 +35,14 @@ export function DataTable({ view }: { view: TableView }) {
       <figcaption>
         <span>{view.title}</span>
         {view.rows.length > FEW && (
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search"
-            aria-label="Search this table"
-          />
+          <SearchBox label="Search this table" placeholder="Search" value={search} onChange={setSearch} />
         )}
-        <button
-          type="button"
-          className="icon-button"
-          title="Save as CSV"
-          aria-label="Save as CSV"
+        <IconButton
+          icon="download"
+          label="Save as CSV"
+          size={16}
           onClick={() => download(view.title, toCsv(columns, rows))}
-        >
-          <Icon name="download" size={16} />
-        </button>
+        />
       </figcaption>
       <div className="table-scroll">
         <table>

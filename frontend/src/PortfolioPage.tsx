@@ -75,15 +75,15 @@ function Performance() {
               <dt>S&amp;P 500</dt>
               <dd>{percent(history.benchmark_change, 1, true)}</dd>
             </div>
-            <div title="How much the value swings in a year. The S&P 500 is usually around 15%.">
+            <div data-tip="How much the value swings in a year. The S&P 500 is usually around 15%.">
               <dt>Volatility</dt>
               <dd>{percent(history.volatility)}</dd>
             </div>
-            <div title="How strongly it moves with the S&P 500. 1 is the same, above 1 is more.">
+            <div data-tip="How strongly it moves with the S&P 500. 1 is the same, above 1 is more.">
               <dt>Beta</dt>
               <dd>{history.beta === null ? MISSING : history.beta.toFixed(2)}</dd>
             </div>
-            <div title="The largest fall from a high point in this period.">
+            <div data-tip="The largest fall from a high point in this period.">
               <dt>Worst drop</dt>
               <dd>{percent(history.worst_drop)}</dd>
             </div>
@@ -342,7 +342,7 @@ export function PortfolioPage({
                   </div>
                 )}
                 {p.gain !== null && (
-                  <div title={p.cost_coverage < 0.995 ? `What you paid is known for ${percent(p.cost_coverage, 0)} of it` : undefined}>
+                  <div data-tip={p.cost_coverage < 0.995 ? `What you paid is known for ${percent(p.cost_coverage, 0)} of it` : undefined}>
                     <dt>Gain since you bought</dt>
                     <dd className={tone(p.gain)}>
                       {signed(p.gain)} <small>{percent(p.gain_rate ?? 0, 1, true)}</small>

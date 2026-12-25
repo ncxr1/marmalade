@@ -69,7 +69,7 @@ function ChatRow({
   }
   return (
     <li className={active ? "active" : ""}>
-      <button type="button" className="row" onClick={onOpen} aria-current={active ? "page" : undefined} title={chat.title}>
+      <button type="button" className="row" onClick={onOpen} aria-current={active ? "page" : undefined} data-tip={chat.title}>
         <span>{chat.title}</span>
         {busy && <i className="busy" aria-label="Writing" />}
       </button>

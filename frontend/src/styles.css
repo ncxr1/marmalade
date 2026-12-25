@@ -126,16 +126,20 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 Inter, system-ui, sans-serif;
+  font: 14px/1.5 Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 button,
 input,
-select,
 textarea {
   font: inherit;
   color: inherit;
+  caret-color: var(--text);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--series-1) 32%, transparent);
 }
 
 button {
@@ -199,9 +203,30 @@ input:focus {
   flex: none;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--strong-line) transparent;
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--strong-line) content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--dim);
+}
+
+::-webkit-scrollbar-corner {
+  background: none;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--strong-line) transparent;
+  }
 }
 
 .dim {
@@ -299,9 +324,8 @@ td:has(> .text-button) {
 }
 
 input[type="text"],
-input[type="search"],
 input[type="password"],
-select,
+.select > button,
 .setting textarea {
   min-height: 34px;
   padding: 0 10px;
@@ -313,22 +337,66 @@ select,
 .setting textarea {
   display: block;
   width: 100%;
+  max-height: 40vh;
   padding: 8px 10px;
-  resize: vertical;
+  field-sizing: content;
+  resize: none;
 }
 
 input[type="text"]:focus,
-input[type="search"]:focus,
 input[type="password"]:focus,
-select:focus-visible,
 .setting textarea:focus {
   border-color: var(--dim);
   outline: none;
 }
 
-select {
+.select {
+  min-width: 0;
   max-width: 100%;
-  cursor: pointer;
+}
+
+.select > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding-right: 8px;
+  text-align: left;
+}
+
+.select > button > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select > button > .icon {
+  color: var(--dim);
+}
+
+.select > button:hover,
+.select > button[aria-expanded="true"] {
+  border-color: var(--dim);
+}
+
+.search-box {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.search-box input {
+  width: 100%;
+  padding-right: 30px;
+}
+
+.search-box .icon-button {
+  position: absolute;
+  inset: 0 3px 0 auto;
+  width: 26px;
+  height: 26px;
+  margin: auto 0;
 }
 
 ::placeholder {
@@ -394,33 +462,58 @@ select {
   position: relative;
 }
 
-.menu-list {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 4px);
-  left: 0;
-  min-width: 190px;
+.popup,
+.tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  background: var(--raised);
+  color: var(--text);
+  text-align: left;
+}
+
+.popup {
+  max-width: min(360px, calc(100vw - 16px));
   padding: 6px;
+  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--raised);
   box-shadow: var(--shadow);
+  font-size: 14px;
+  white-space: normal;
 }
 
-.menu-list.right {
-  right: 0;
-  left: auto;
-}
-
-.menu-list.up {
-  top: auto;
-  bottom: calc(100% + 4px);
-}
-
-.menu-list hr {
+.popup hr {
   margin: 6px 10px;
   border: 0;
   border-top: 1px solid var(--line);
+}
+
+input.popup-search {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: block;
+  width: 100%;
+  margin-bottom: 4px;
+  background: var(--raised);
+  box-shadow: 0 -6px 0 6px var(--raised);
+}
+
+.offers {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.tip {
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
 .menu-item {
@@ -437,13 +530,17 @@ select {
 
 .menu-item > span {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .menu-item small {
   display: block;
 }
 
-.menu-item:hover {
+button.menu-item:hover,
+label.menu-item:hover,
+.menu-item.at {
   background: var(--hover);
 }
 
@@ -675,7 +772,7 @@ select {
   color: var(--dim);
 }
 
-.model-menu .menu-list {
+.model-menu .popup {
   width: 300px;
 }
 
@@ -1168,8 +1265,11 @@ figcaption > span {
   font-weight: 700;
 }
 
-figcaption input[type="search"] {
-  width: 130px;
+figcaption .search-box {
+  width: 150px;
+}
+
+figcaption .search-box input {
   min-height: 28px;
 }
 
@@ -1407,6 +1507,10 @@ figcaption .text-button {
   scrollbar-width: none;
 }
 
+:is(.tabs, .settings nav)::-webkit-scrollbar {
+  display: none;
+}
+
 .tabs button {
   padding: 8px 0 10px;
   border-bottom: 2px solid transparent;
@@ -1551,14 +1655,12 @@ dd {
   padding-bottom: 14px;
 }
 
-.filters input {
+.filters .search-box {
   flex: 1 1 160px;
-  min-width: 0;
 }
 
-.filters select {
-  flex: 0 1 140px;
-  min-width: 0;
+.filters .select {
+  flex: 0 1 150px;
 }
 
 .transactions > .dim,
@@ -1599,15 +1701,28 @@ td.in {
   text-transform: uppercase;
 }
 
-select.quiet {
-  min-height: 24px;
-  margin-left: -4px;
-  padding: 0;
+.select.quiet {
+  width: fit-content;
+  margin-left: -7px;
+}
+
+.select.quiet > button {
+  min-height: 26px;
+  padding: 0 4px 0 6px;
   border-color: transparent;
   background: none;
 }
 
-select.quiet:hover {
+.select.quiet > button > .icon {
+  opacity: 0;
+}
+
+tr:hover .select.quiet > button > .icon,
+.select.quiet > button:is(:focus-visible, [aria-expanded="true"]) > .icon {
+  opacity: 1;
+}
+
+.select.quiet > button:is(:hover, [aria-expanded="true"]) {
   border-color: var(--strong-line);
 }
 
@@ -1943,8 +2058,7 @@ select.quiet:hover {
   font-size: 13px;
 }
 
-.dialog form input,
-.dialog form select {
+.dialog form :is(input, .select) {
   width: 100%;
   color: var(--text);
   font-size: 14px;
@@ -2168,7 +2282,7 @@ select.quiet:hover {
     max-width: 120px;
   }
 
-  .transactions select.quiet {
+  .transactions .select.quiet {
     max-width: 120px;
   }
 

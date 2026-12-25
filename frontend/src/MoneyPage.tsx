@@ -14,6 +14,7 @@ import { Icon } from "./icons";
 import { PageHeader } from "./PageHeader";
 import { useMoney } from "./privacy";
 import { Transactions } from "./Transactions";
+import { Select } from "./ui";
 
 type Tab = "overview" | "transactions" | "budgets" | "bills" | "accounts";
 const TABS: readonly (readonly [Tab, string])[] = [
@@ -124,13 +125,12 @@ function Overview({
         <section>
           <div className="section-head">
             <h2>Where it went</h2>
-            <select aria-label="Month" value={shown.month} onChange={(event) => setMonth(event.target.value)}>
-              {[...months].reverse().map((m) => (
-                <option key={m.month} value={m.month}>
-                  {monthName(m.month, "long")}
-                </option>
-              ))}
-            </select>
+            <Select
+              label="Month"
+              value={shown.month}
+              options={[...months].reverse().map((m) => [m.month, monthName(m.month, "long")])}
+              onChange={setMonth}
+            />
           </div>
           <ul className="bars">
             {shown.categories.map(({ category, amount }) => (

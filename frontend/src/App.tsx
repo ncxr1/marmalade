@@ -23,7 +23,7 @@ import type { Section, SettingsStore } from "./settingsContext";
 import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar } from "./Sidebar";
 import { forget, onChatChanged } from "./threads";
-import { IconButton } from "./ui";
+import { IconButton, Tips } from "./ui";
 
 const SUGGESTIONS: Record<Mode, string[]> = {
   chat: ["Explain how index funds work", "Help me write a difficult email", "Give me a simple dinner idea"],
@@ -244,6 +244,7 @@ export function App() {
               onMoneyChanged={moneyChanged}
             />
           )}
+          <Tips />
         </div>
       </Hidden>
     </SettingsContext>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 
 import type { Slice, Unit } from "./api";
@@ -53,7 +53,6 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
   const [box, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
   const hidden = useHidden() && unit === "money";
-  const id = useId();
   const series = foldSeries(given);
   const count = labels.length;
 
@@ -161,7 +160,7 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
             width={width}
             height={height}
             role="img"
-            aria-labelledby={id}
+            aria-label={title}
             tabIndex={0}
             onPointerMove={onMove}
             onPointerLeave={() => setAt(null)}
@@ -171,7 +170,6 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
               if (move) setAt((now) => Math.min(count - 1, Math.max(0, (now ?? count) + move)));
             }}
           >
-            <title id={id}>{title}</title>
             {marks.map((mark) => (
               <g key={mark}>
                 <line className={mark === 0 ? "base" : "grid"} x1={LEFT} x2={width - RIGHT} y1={y(mark)} y2={y(mark)} />
@@ -254,7 +252,7 @@ export function Split({ slices, currency, title }: { slices: Slice[]; currency: 
     <div className="split">
       <div className="split-bar" role="img" aria-label={`${title}: ${parts.map((p) => `${p.name} ${percent(p.weight)}`).join(", ")}`}>
         {parts.map((part, n) => (
-          <i key={part.name} title={`${part.name} ${percent(part.weight)}`} style={{ flexGrow: part.weight, background: color(n) }} />
+          <i key={part.name} data-tip={`${part.name} ${percent(part.weight)}`} style={{ flexGrow: part.weight, background: color(n) }} />
         ))}
       </div>
       <ul>

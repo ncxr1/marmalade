@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { getTransactions, setCategory } from "./api";
 import type { MoneyOverview, Transaction, TransactionFilter } from "./api";
 import { MISSING, download, longDate, monthName, toCsv } from "./format";
-import { Icon } from "./icons";
 import { useMoney } from "./privacy";
+import { IconButton, SearchBox, Select } from "./ui";
 
 interface Offer {
   transaction: Transaction;
@@ -71,59 +71,33 @@ export function Transactions({
       ),
     );
 
-  const months = [...data.months].reverse();
+  const categories = data.categories.map((name) => [name, name] as const);
+  const months = [...data.months].reverse().map(({ month }) => [month, monthName(month)] as const);
+  const accounts = data.accounts.filter((a) => !a.hidden).map((a) => [a.id, a.name] as const);
   const filtered = filter.search || filter.category || filter.month || filter.account !== undefined;
   return (
     <div className="transactions">
       <div className="filters">
-        <input
-          type="search"
-          value={search}
-          placeholder="Search transactions"
-          aria-label="Search transactions"
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <select
-          aria-label="Category"
+        <SearchBox label="Search transactions" value={search} onChange={setSearch} />
+        <Select
+          label="Category"
           value={filter.category}
-          onChange={(event) => onFilter({ ...filter, category: event.target.value })}
-        >
-          <option value="">All categories</option>
-          {data.categories.map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-        <select
-          aria-label="Month"
+          options={[["", "All categories"], ...categories]}
+          onChange={(category) => onFilter({ ...filter, category })}
+        />
+        <Select
+          label="Month"
           value={filter.month}
-          onChange={(event) => onFilter({ ...filter, month: event.target.value })}
-        >
-          <option value="">All months</option>
-          {months.map(({ month }) => (
-            <option key={month} value={month}>
-              {monthName(month)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Account"
-          value={filter.account ?? ""}
-          onChange={(event) =>
-            onFilter({ ...filter, account: event.target.value ? Number(event.target.value) : undefined })
-          }
-        >
-          <option value="">All accounts</option>
-          {data.accounts
-            .filter((a) => !a.hidden)
-            .map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-        </select>
-        <button type="button" className="icon-button" title="Save as CSV" aria-label="Save as CSV" onClick={save}>
-          <Icon name="download" />
-        </button>
+          options={[["", "All months"], ...months]}
+          onChange={(month) => onFilter({ ...filter, month })}
+        />
+        <Select
+          label="Account"
+          value={filter.account ?? 0}
+          options={[[0, "All accounts"], ...accounts]}
+          onChange={(account) => onFilter({ ...filter, account: account || undefined })}
+        />
+        <IconButton icon="download" label="Save as CSV" onClick={save} />
       </div>
       {problem && <p className="problem">{problem}</p>}
       {offer && (
@@ -158,21 +132,18 @@ export function Transactions({
             {page.items.map((t) => (
               <tr key={t.id}>
                 <td className="date">{longDate(t.date)}</td>
-                <td title={t.description}>
+                <td data-tip={t.description}>
                   {t.merchant || MISSING}
                   {t.pending && <em className="tag">Pending</em>}
                 </td>
                 <td>
-                  <select
+                  <Select
                     className="quiet"
-                    aria-label={`Category for ${t.merchant}`}
+                    label={`Category for ${t.merchant}`}
                     value={t.category}
-                    onChange={(event) => void choose(t, event.target.value, false)}
-                  >
-                    {data.categories.map((name) => (
-                      <option key={name}>{name}</option>
-                    ))}
-                  </select>
+                    options={categories}
+                    onChange={(category) => void choose(t, category, false)}
+                  />
                 </td>
                 <td className="account">{t.account}</td>
                 <td className={`number ${t.amount > 0 ? "in" : ""}`}>

@@ -6,7 +6,7 @@ import type { Account, AccountKind } from "./api";
 import { Icon } from "./icons";
 import { money as format } from "./format";
 import { useHidden } from "./privacy";
-import { Dialog, Switch } from "./ui";
+import { Dialog, Select, Switch } from "./ui";
 
 export const KINDS: readonly (readonly [AccountKind, string])[] = [
   ["cash", "Checking and cash"],
@@ -52,13 +52,7 @@ function EditAccount({ account, onClose, onChanged }: { account: Account; onClos
         </label>
         <label>
           Type
-          <select value={kind} onChange={(event) => setKind(event.target.value as AccountKind)}>
-            {KINDS.map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select label="Type" value={kind} options={KINDS} onChange={setKind} />
         </label>
         <label className="line">
           <span>
@@ -93,7 +87,7 @@ export function Accounts({ accounts, onChanged }: { accounts: Account[]; onChang
   const hide = useHidden();
   const row = (account: Account) => (
     <li key={account.id}>
-      <button type="button" onClick={() => setEditing(account)} title="Edit">
+      <button type="button" onClick={() => setEditing(account)} data-tip="Edit">
         <span>
           {account.name}
           <Icon name="edit" size={14} />
