@@ -6,7 +6,11 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.4",
     "httpx2>=2.18.1",
+    "keyring>=25.7.0",
+    "numpy>=2.5.5",
+    "sqlcipher3>=0.7.0",
     "uvicorn>=0.58.0",
+    "yfinance>=1.9.0",
 ]
 
 [tool.uv]
@@ -17,6 +21,7 @@ dev = [
     "httpx2>=2.18.1",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
 ]
 
@@ -36,3 +41,4 @@ strict = ["marmalade"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-n 4"
