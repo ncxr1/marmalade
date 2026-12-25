@@ -256,6 +256,14 @@ export const changeSettings = (patch: Partial<Settings>) =>
 export const getEngine = () => request<Engine>("/api/engine");
 export const startEngine = () => request<unknown>("/api/engine/start", "POST", {});
 export const stopEngine = () => request<unknown>("/api/engine/stop", "POST");
+export interface HardwareReading {
+  ram: { used: number; total: number } | null; // MiB, as are the others
+  cards: { name: string; load: number | null; used: number; total: number; engine: number }[];
+  running: boolean;
+  engine_ram: number;
+  away: string | null;
+}
+export const getHardware = () => request<HardwareReading>("/api/hardware");
 export const openModelsFolder = () => request<unknown>("/api/engine/models/open", "POST");
 export const saveEngineKey = (key: string) => request<Everything>("/api/engine/key", "PUT", { key });
 export const removeEngineKey = () => request<Everything>("/api/engine/key", "DELETE");

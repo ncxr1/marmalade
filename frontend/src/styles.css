@@ -2329,6 +2329,48 @@ td.row-action {
   }
 }
 
+.meter {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--soft);
+}
+
+.meter i {
+  background: var(--series-1);
+}
+
+.meter i.engine,
+.meter-key::before {
+  background: var(--brand);
+}
+
+.meter-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-top: 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.meter-key::before,
+.meter-key.rest::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+
+.meter-key.rest::before {
+  background: var(--series-1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

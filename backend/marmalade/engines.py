@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from marmalade import hardware, settings
 from marmalade.config import data_dir, engine_url
 from marmalade.gguf import model_facts
-from marmalade.plan import EnginePlan, Model, plan_engine
+from marmalade.plan import EnginePlan, Model, away, plan_engine
 
 STOP_TIMEOUT = 20.0
 
@@ -172,6 +172,16 @@ def restart_reason(chosen: settings.Settings) -> str | None:
         if wanted != live.context:
             return "The conversation length changed."
     return None
+
+
+def processes(chosen: settings.Settings) -> set[int]:
+    """The processes of the engine on this computer, whoever started it."""
+    if _process is not None and managed():
+        return hardware.family({_process.pid})
+    if away(chosen):
+        return set()
+    url = engine_url() if chosen.engine_source == "managed" else chosen.engine_url
+    return hardware.family(hardware.listening(_port(url)))
 
 
 def stop() -> None:

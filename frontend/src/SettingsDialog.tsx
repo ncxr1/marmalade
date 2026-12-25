@@ -12,6 +12,7 @@ import {
 } from "./api";
 import type { Connection, Everything, Settings } from "./api";
 import { ago, gigabytes, tokens } from "./format";
+import { Hardware } from "./Hardware";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { canThink, offered, place } from "./models";
@@ -23,6 +24,7 @@ const SECTIONS: readonly (readonly [Section, string, IconName])[] = [
   ["general", "General", "settings"],
   ["chat", "Chat", "chat"],
   ["model", "Model", "model"],
+  ["hardware", "Hardware", "hardware"],
   ["finance", "Finance", "portfolio"],
   ["data", "Your data", "data"],
 ];
@@ -634,6 +636,7 @@ export function SettingsDialog({
         {parts && section === "general" && <General {...parts} />}
         {parts && section === "chat" && <ChatPart {...parts} />}
         {parts && section === "model" && <ModelPart {...parts} />}
+        {all && section === "hardware" && <Hardware all={all} />}
         {parts && section === "finance" && (
           <Finance {...parts} connection={connection} onMoney={onMoney} onMoneyChanged={onMoneyChanged} />
         )}

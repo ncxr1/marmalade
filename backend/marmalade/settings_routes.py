@@ -185,6 +185,50 @@ async def remove_key() -> Everything:
     return await read_settings()
 
 
+class Amount(BaseModel):
+    used: int  # MiB
+    total: int
+
+
+class CardReading(Amount):
+    name: str
+    load: int | None
+    engine: int  # MiB of its memory that the engine holds
+
+
+class HardwareReading(BaseModel):
+    ram: Amount | None
+    cards: list[CardReading]
+    running: bool  # an engine is running on this computer
+    engine_ram: int
+    away: str | None  # who runs the model, if not this computer
+
+
+@router.get("/hardware")
+def read_hardware() -> HardwareReading:
+    """What is in use right now. Asked for every few seconds while it is on screen."""
+    chosen = settings.load()
+    pids = engines.processes(chosen)
+    free, total = hardware.ram()
+    ram = Amount(used=total - free, total=total) if free is not None and total else None
+    return HardwareReading(
+        ram=ram,
+        cards=[
+            CardReading(
+                name=card.name,
+                load=card.load,
+                used=card.used,
+                total=card.total,
+                engine=sum(mib for pid, mib in card.processes.items() if pid in pids),
+            )
+            for card in hardware.cards()
+        ],
+        running=bool(pids),
+        engine_ram=hardware.resident(pids),
+        away=away(chosen),
+    )
+
+
 @router.post("/engine/models/open", status_code=204)
 def open_models() -> None:
     try:
