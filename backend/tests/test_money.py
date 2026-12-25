@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from datetime import date, timedelta
+from typing import Any
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from marmalade import settings
+from marmalade.db import connect
+from marmalade.money import accounts, insights, market, portfolio
+from marmalade.money.categories import categorize, merchant_of
+from marmalade.money.simplefin import RemoteAccount, RemoteHolding, RemoteTransaction
+
+DAY = date(2026, 6, 20)
+
+
+@pytest.fixture
+def conn() -> Iterator[sqlite3.Connection]:
+    with closing(connect()) as opened:
+        yield opened
+
+
+def account(
+    source: str, name: str, balance: float, items: list[tuple[str, float, str]] | None = None,
+    holdings: list[RemoteHolding] | None = None, currency: str = "USD",
+) -> RemoteAccount:  # fmt: skip
+    moves = [
+        RemoteTransaction(f"{source}{i}", day, amount, text, False)
+        for i, (day, amount, text) in enumerate(items or [])
+    ]
+    return RemoteAccount(
+        source, "Bank", name, currency, balance, None, DAY.isoformat(), moves, holdings or []
+    )
+
+
+def fill(conn: sqlite3.Connection, *found: RemoteAccount) -> None:
+    accounts.save(conn, accounts.add_connection(conn, "simplefin"), list(found), DAY)
+    accounts.mark_transfers(conn)
+
+
+@pytest.mark.parametrize(
+    ("description", "merchant", "category"),
+    [
+        ("SQ *BLUE BOTTLE COFFEE 0412 OAKLAND CA", "Blue Bottle Coffee", "Dining"),
+        ("POS PURCHASE TRADER JOE'S #512 SAN JOSE", "Trader Joe's", "Groceries"),
+        ("AMAZON.COM*2K4LT91 SEATTLE", "Amazon", "Shopping"),
+        ("NETFLIX.COM", "Netflix", "Subscriptions"),
+        ("UBER *TRIP", "Uber Trip", "Transport"),
+        ("UBER EATS", "Uber Eats", "Dining"),
+        ("CHASE CREDIT CRD AUTOPAY", "Chase Credit Crd Autopay", "Transfers"),
+        ("ONLINE TRANSFER TO SAVINGS", "Online Transfer To Savings", "Transfers"),
+        ("OVERDRAFT FEE", "Overdraft Fee", "Fees and interest"),
+        ("CHECK 1021", "Check", "Other"),
+    ],
+)
+def test_descriptions_become_merchants_and_categories(
+    description: str, merchant: str, category: str
+) -> None:
+    assert merchant_of(description) == merchant
+    assert categorize(description, -10, "cash") == category
+
+
+def test_income_and_refunds() -> None:
+    assert categorize("ACME PAYROLL", 2000, "cash") == "Income"
+    assert categorize("AMAZON REFUND", 20, "credit") == "Shopping"
+
+
+def test_totals_leave_out_hidden_and_foreign_accounts(conn: sqlite3.Connection) -> None:
+    fill(
+        conn,
+        account("a", "Checking", 1000),
+        account("b", "Savings", 5000),
+        account("c", "Visa Card", -300),
+        account("d", "Euro Checking", 999, currency="EUR"),
+        account("e", "Old Checking", 77),
+    )
+    ids = {a.name: a.id for a in accounts.list_accounts(conn)}
+    accounts.change_account(conn, ids["Old Checking"], accounts.AccountChange(hidden=True))
+    t = insights.totals(conn)
+    assert (t.net_worth, t.cash, t.owed) == (5700, 6000, 300)
+    assert t.other_currencies == ["EUR"]
+
+
+def test_an_account_marked_as_owed_counts_against_net_worth(conn: sqlite3.Connection) -> None:
+    fill(conn, account("a", "Checking", 1000), account("c", "Visa Card", 300))
+    card = next(a for a in accounts.list_accounts(conn) if a.kind == "credit")
+    accounts.change_account(conn, card.id, accounts.AccountChange(owed=True))
+    assert insights.totals(conn).net_worth == 700
+    row = accounts.connection_row(conn)
+    assert row is not None
+    accounts.save(conn, row["id"], [account("c", "Visa Card", 350)], DAY)  # and stays so
+    assert insights.totals(conn).net_worth == 650
+
+
+def test_moving_money_is_not_spending(conn: sqlite3.Connection) -> None:
+    fill(
+        conn,
+        account(
+            "a", "Checking", 1000,
+            [("2026-06-01", 3000.0, "ACME PAYROLL"), ("2026-06-02", -500.0, "WITHDRAWAL 8821"),
+             ("2026-06-05", -120.0, "EPAY 99"), ("2026-06-06", -60.0, "KROGER")],
+        ),
+        account("b", "Savings", 500, [("2026-06-03", 500.0, "ONLINE TRANSFER FROM CHK")]),
+        account("c", "Visa Card", -80,
+                [("2026-06-04", -200.0, "BEST BUY"), ("2026-06-06", 120.0, "THANK YOU PAYMENT"),
+                 ("2026-06-07", 50.0, "BEST BUY RETURN")]),
+    )  # fmt: skip
+    june = insights.months(conn, 1, DAY)[-1]
+    assert (june.income, june.spending) == (3000, 210)  # 60 of food, 200 - 50 of shopping
+    assert {c.category: c.amount for c in june.categories} == {"Shopping": 150, "Groceries": 60}
+
+
+def test_cash_history_works_back_from_the_balance(conn: sqlite3.Connection) -> None:
+    fill(conn, account("a", "Checking", 100, [("2026-06-10", -30.0, "X"), ("2026-06-15", 50, "Y")]))
+    points = {p.date: p.value for p in insights.cash_history(conn, DAY)}
+    assert points["2026-06-20"] == 100 and points["2026-06-14"] == 50
+    assert points["2026-06-10"] == 50 and min(points) == "2026-06-10"
+
+
+def test_recurring_bills_are_found(conn: sqlite3.Connection) -> None:
+    items = [(f"2026-0{m}-05", -15.49 if m < 6 else -17.99, "NETFLIX.COM") for m in range(1, 7)]
+    items += [(f"2026-0{m}-0{m}", -20.0 * m, "KROGER") for m in range(1, 7)]
+    items += [(f"2026-0{m}-11", -9.0, "OLD GYM") for m in range(1, 4)]  # stopped in March
+    fill(conn, account("a", "Checking", 100, items))
+    found = insights.recurring(conn, DAY)
+    assert [(r.merchant, r.cadence, r.amount, r.was) for r in found] == [
+        ("Netflix", "monthly", 17.99, 15.49)
+    ]
+    assert found[0].next == "2026-07-05"
+    assert "Netflix went up" in insights.notices(conn, DAY)[0].text
+
+
+def test_budgets_and_pace(conn: sqlite3.Connection) -> None:
+    fill(conn, account("a", "Checking", 100, [
+        ("2026-05-01", -10.0, "KROGER"), ("2026-05-10", -40.0, "KROGER"),
+        ("2026-05-28", -70.0, "KROGER"), ("2026-06-10", -90.0, "KROGER")]))  # fmt: skip
+    insights.set_budget(conn, "Groceries", 80)
+    assert insights.budgets(conn, DAY)[0].left == -10
+    pace = insights.pace(conn, DAY)
+    assert (pace.this_month, pace.last_month_same_day, pace.last_month) == (90, 50, 120)
+    insights.set_budget(conn, "Groceries", None)
+    assert insights.budgets(conn, DAY) == []
+
+
+def test_a_rule_covers_old_and_new_transactions(conn: sqlite3.Connection) -> None:
+    fill(
+        conn,
+        account(
+            "a", "Checking", 1, [("2026-06-01", -5.0, "ZORP 101"), ("2026-06-02", -6.0, "ZORP 102")]
+        ),
+    )
+    first = insights.transactions(conn, "zorp").items[0]
+    assert first.category == "Other"
+    assert accounts.set_category(conn, first.id, "Dining", every=True) == 2
+    row = accounts.connection_row(conn)
+    assert row is not None
+    accounts.save(
+        conn, row["id"], [account("n", "Savings", 1, [("2026-06-03", -7.0, "ZORP 109")])], DAY
+    )
+    assert {t.category for t in insights.transactions(conn, "zorp").items} == {"Dining"}
+    assert insights.transactions(conn, "", "Dining", month="2026-06").total == -18
+
+
+def test_month_ends_are_handled() -> None:
+    assert insights.month_start(date(2026, 1, 31), 2) == date(2025, 11, 1)
+    assert insights.month_end(date(2028, 2, 1)) == date(2028, 2, 29)
+
+
+# --- Investments ---
+
+HELD = [
+    RemoteHolding("VTI", "Vanguard Total Stock Market ETF", 10, 3000, 200),
+    RemoteHolding("AAPL", "Apple Inc.", 4, 1000, None),
+]
+
+
+def quote(symbol: str, price: float, before: float, kind: str = "stock") -> market.Quote:
+    return market.Quote(
+        symbol=symbol, name=symbol, kind=kind, sector="Technology" if kind == "stock" else "",
+        currency="USD", price=price, previous_close=before, fetched_at=accounts.now().isoformat(),
+    )  # fmt: skip
+
+
+def test_portfolio_from_the_last_sync(conn: sqlite3.Connection) -> None:
+    fill(conn, account("i", "Brokerage", 4500, holdings=HELD))
+    p = portfolio.portfolio(conn, live=False)
+    assert p.value == 4500  # with 500 of cash that isn't itemized
+    assert [(x.symbol, x.value) for x in p.positions] == [("VTI", 3000), ("AAPL", 1000), ("", 500)]
+    assert (p.gain, p.gain_rate) == (1000, 0.5)  # only what has a known cost
+    assert p.cost_coverage == 0.75
+    assert p.day_change is None and p.prices == "last sync"
+    assert sum(x.weight for x in p.positions) == pytest.approx(1)
+
+
+def test_portfolio_with_live_prices(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("i", "Brokerage", 4500, holdings=HELD))
+    live = {"VTI": quote("VTI", 330, 300, "etf"), "AAPL": quote("AAPL", 240, 250)}
+    monkeypatch.setattr(market, "_fetch_quote", live.get)
+    p = portfolio.portfolio(conn, live=True)
+    assert p.value == 3300 + 960 + 500  # the cash is still 500, not 500 less the price moves
+    assert p.day_change == 300 - 40 and p.prices == "live"
+    assert [s.name for s in p.by_sector] == ["Technology"]
+    monkeypatch.setattr(market, "_fetch_quote", lambda _: None)  # a later failure keeps them
+    assert portfolio.portfolio(conn, live=True, fresh=True).value == p.value
+
+
+def test_the_same_symbol_in_two_accounts_is_one_position(conn: sqlite3.Connection) -> None:
+    fill(conn, account("i", "Brokerage", 4000, holdings=HELD),
+         account("r", "Roth IRA", 3000, holdings=[HELD[0]]))  # fmt: skip
+    top = portfolio.portfolio(conn, live=False).positions[0]
+    assert (top.symbol, top.value, top.shares, len(top.accounts)) == ("VTI", 6000, 20, 2)
+
+
+def test_measures() -> None:
+    base = np.array([100.0, 110, 99, 108.9])
+    found = portfolio.measure(100 * np.cumprod([1, 1.2, 0.8, 1.2]), base)
+    assert found["beta"] == pytest.approx(2)
+    assert found["worst_drop"] == pytest.approx(-0.2)
+
+
+def test_history_compares_with_the_market(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("i", "Brokerage", 4000, holdings=HELD))
+    days = [(date.today() - timedelta(days=n)).isoformat() for n in range(20, 0, -1)]
+
+    def download(symbols: list[str], start: date) -> dict[str, list[tuple[str, float]]]:
+        out = {s: [(d, 100.0 + i) for i, d in enumerate(days)] for s in symbols}
+        out["AAPL"] = out["AAPL"][15:]  # too new to count
+        return out
+
+    monkeypatch.setattr(market, "_download", download)
+    found = portfolio.history(conn, 31)
+    assert found is not None
+    assert found.covered == 0.75
+    assert found.change == pytest.approx(0.19) == found.benchmark_change
+    assert found.portfolio[0].value == 0
+
+
+def test_typed_holdings(client: TestClient) -> None:
+    def add(**item: Any) -> Any:
+        return client.post("/api/portfolio/holdings", json=item)
+
+    assert "price" in add(symbol="VTI", shares=2).json()["detail"]
+    assert add(symbol="bad symbol!", shares=2, price=1).status_code == 422
+    made = add(symbol="vti", shares=2, price=300, cost_per_share=250).json()["id"]
+    body = client.get("/api/portfolio").json()
+    assert body["portfolio"]["value"] == 600 and body["portfolio"]["gain"] == 100
+    assert client.get("/api/money").json()["totals"]["invested"] == 600
+    assert client.delete(f"/api/portfolio/holdings/{made}").status_code == 204
+    assert client.get("/api/money").json()["accounts"] == []
+
+
+def test_the_sample_data_works_and_goes_away(client: TestClient) -> None:
+    assert client.post("/api/money/sample").status_code == 201
+    assert client.post("/api/money/sample").status_code == 409
+    body = client.get("/api/money").json()
+    t = body["totals"]
+    assert t["net_worth"] == pytest.approx(t["cash"] + t["invested"] - t["owed"])
+    assert len(body["months"]) == 13 and all(m["income"] > 0 for m in body["months"][:12])
+    assert client.get("/api/portfolio").json()["portfolio"]["value"] == t["invested"]
+    client.delete("/api/money/connection")
+    after = client.get("/api/money").json()
+    assert after["accounts"] == [] and after["budgets"] == []
+
+
+def test_market_data_off_means_no_lookups(client: TestClient) -> None:
+    client.post("/api/money/sample")
+    assert settings.load().market_data is False
+    assert client.get("/api/portfolio").status_code == 200  # conftest fails on any lookup
+    assert client.get("/api/portfolio/history").status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("given", "yahoo"), [("BRK.B", "BRK-B"), ("btc", "BTC-USD"), ("$aapl", "AAPL"), ("VTI", "VTI")]
+)
+def test_yahoo_symbols(given: str, yahoo: str) -> None:
+    assert market.yahoo_symbol(given) == yahoo
