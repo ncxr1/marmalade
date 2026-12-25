@@ -495,7 +495,7 @@ function Finance({
       <Row
         title="Live market data"
         setting="market_data"
-        text="Prices, price history and company figures from Yahoo Finance. Only the ticker symbols are sent, never your amounts."
+        text="Prices, price history and company figures from Yahoo Finance, which is sent only ticker symbols. Time Regulator says when the market has been open, and is sent only the exchange and when prices were last fetched. Neither is sent your amounts."
       >
         <Switch label="Live market data" checked={settings.market_data} onChange={(market_data) => change({ market_data })} />
       </Row>
@@ -557,7 +557,7 @@ function Data({ all }: { all: Everything }) {
             {all.abilities.auto_sync || all.settings.market_data
               ? [
                   all.abilities.auto_sync && "a daily request to SimpleFIN for your accounts",
-                  all.settings.market_data && "ticker symbols to Yahoo Finance",
+                  all.settings.market_data && "ticker symbols to Yahoo Finance and market hours questions to Time Regulator",
                 ]
                   .filter(Boolean)
                   .join(", and ")

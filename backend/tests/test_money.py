@@ -2,16 +2,15 @@
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from marmalade import settings, tools
 from marmalade.db import connect
-from marmalade.money import accounts, insights, market, portfolio
+from marmalade.money import accounts, hours, insights, market, portfolio
 from marmalade.money.categories import categorize, merchant_of
 from marmalade.money.simplefin import RemoteAccount, RemoteHolding, RemoteTransaction
 
@@ -162,7 +161,110 @@ def test_a_rule_covers_old_and_new_transactions(conn: sqlite3.Connection) -> Non
         conn, row["id"], [account("n", "Savings", 1, [("2026-06-03", -7.0, "ZORP 109")])], DAY
     )
     assert {t.category for t in insights.transactions(conn, "zorp").items} == {"Dining"}
-    assert insights.transactions(conn, "", "Dining", month="2026-06").total == -18
+    assert insights.transactions(conn, "", "Dining", period="2026-06").total == -18
+
+
+def test_utilities_and_subscriptions_are_bills_before_they_repeat(
+    conn: sqlite3.Connection,
+) -> None:
+    items = [("2026-06-01", -12.0, "NETFLIX.COM"), ("2026-06-05", -40.0, "KROGER")]
+    items += [
+        ("2026-04-03", -80.0, "CITY ELECTRIC"),
+        ("2026-05-04", -210.0, "CITY ELECTRIC"),
+        ("2026-06-02", -60.0, "CITY ELECTRIC"),
+    ]
+    items += [("2026-06-01", -3.0, "SPOTIFY"), ("2026-06-03", -10.0, "SPOTIFY")]
+    items += [("2026-06-18", -5.0, "SPOTIFY")]
+    fill(conn, account("a", "Checking", 100, items))
+    found = {r.merchant: r for r in insights.recurring(conn, DAY)}
+    assert {m: (r.cadence, r.amount, r.monthly) for m, r in found.items()} == {
+        "City Electric": ("monthly", 60, 60),
+        "Netflix": ("once", 12, 0),
+        "Spotify": ("varies", 5, 6),
+    }
+    assert found["City Electric"].next == "2026-07-02" and found["Netflix"].next is None
+
+
+def test_bills_can_be_added_changed_and_taken_off(client: TestClient) -> None:
+    client.post("/api/money/sample")
+
+    def bills() -> dict[str, Any]:
+        return {r["merchant"]: r for r in client.get("/api/money").json()["recurring"]}
+
+    def save(**change: Any) -> int:
+        return client.put("/api/money/bills", json=change).status_code
+
+    def payees() -> set[str]:
+        return {p["merchant"] for p in client.get("/api/money/payees").json()}
+
+    assert "Trader Joe's" not in bills() and "Trader Joe's" in payees()
+    assert save(merchant="trader joe's") == 200  # the name as the bank writes it is used
+    assert "Trader Joe's" in bills() and "Trader Joe's" not in payees()
+
+    assert save(merchant="Netflix", wanted=False) == 200
+    assert "Netflix" not in bills() and "Netflix" in payees()
+    assert save(merchant="Netflix") == 200 and "Netflix" in bills()
+
+    assert save(merchant="Cherry") == 422  # nothing says what it costs
+    due = (accounts.today() + timedelta(days=10)).isoformat()
+    assert save(merchant="Cherry", amount=85, cadence="monthly", due=due) == 200
+    cherry = bills()["Cherry"]
+    assert (cherry["monthly"], cherry["next"], cherry["last"]) == (85, due, None)
+    assert save(merchant="cherry", wanted=False) == 200 and "Cherry" not in bills()
+
+
+def test_a_due_date_comes_round_again(conn: sqlite3.Connection) -> None:
+    typed = insights.BillChange(
+        merchant="Cherry", amount=85, cadence="monthly", due=date(2026, 1, 31)
+    )
+    insights.set_bill(conn, typed)
+    assert insights.recurring(conn, DAY)[0].next == "2026-06-30"
+    assert insights.recurring(conn, date(2026, 7, 1))[0].next == "2026-07-31"
+
+
+def test_an_account_added_by_hand(client: TestClient) -> None:
+    def held() -> list[tuple[str, float]]:
+        return [(a["name"], a["balance"]) for a in client.get("/api/money").json()["accounts"]]
+
+    def change(number: int, **body: Any) -> int:
+        return client.patch(f"/api/money/accounts/{number}", json=body).status_code
+
+    new = {"name": "Cherry", "kind": "loan", "balance": 1200}
+    made = client.post("/api/money/accounts", json=new).json()["id"]
+    assert held() == [("Cherry", -1200)]
+    assert client.get("/api/money").json()["totals"]["owed"] == 1200
+    assert change(made, balance=900) == 200 and change(made, name="Cherry loan") == 200
+    assert held() == [("Cherry loan", -900)]
+    assert change(made, kind="savings") == 200 and held() == [("Cherry loan", 900)]
+    assert change(made, kind="loan") == 200
+
+    # Typing a stock in and out again leaves it alone.
+    stock = {"symbol": "VTI", "shares": 1, "price": 100}
+    holding = client.post("/api/portfolio/holdings", json=stock).json()["id"]
+    assert ("Cherry loan", -900) in held() and ("My investments", 100) in held()
+    client.delete(f"/api/portfolio/holdings/{holding}")
+    assert held() == [("Cherry loan", -900)]
+
+    assert client.delete(f"/api/money/accounts/{made}").status_code == 204
+    assert held() == []
+
+
+def test_a_banks_account_keeps_its_balance(client: TestClient) -> None:
+    client.post("/api/money/sample")
+    number = client.get("/api/money").json()["accounts"][0]["id"]
+    assert client.patch(f"/api/money/accounts/{number}", json={"balance": 1}).status_code == 422
+    assert client.delete(f"/api/money/accounts/{number}").status_code == 404
+
+
+def test_the_last_so_many_days(conn: sqlite3.Connection) -> None:
+    items = [("2026-06-20", -1.0, "A"), ("2026-05-22", -2.0, "B")]
+    items += [("2026-05-21", -4.0, "C"), ("2026-03-01", -8.0, "D")]
+    fill(conn, account("a", "Checking", 1, items))
+
+    def total(period: str) -> float:
+        return insights.transactions(conn, period=period, day=DAY).total
+
+    assert (total("30d"), total("60d"), total("180d"), total("")) == (-3, -7, -15, -15)
 
 
 def test_month_ends_are_handled() -> None:
@@ -235,32 +337,126 @@ def test_the_same_symbol_in_two_accounts_is_one_position(conn: sqlite3.Connectio
          account("r", "Roth IRA", 3000, holdings=[HELD[0]]))  # fmt: skip
     top = portfolio.portfolio(conn, live=False).positions[0]
     assert (top.symbol, top.value, top.shares, len(top.accounts)) == ("VTI", 6000, 20, 2)
+    there = portfolio.portfolio(conn, live=False).by_account
+    assert [(a.name, [(h.label, h.value) for h in a.holdings]) for a in there] == [
+        ("Brokerage", [("VTI", 3000), ("AAPL", 1000)]),
+        ("Roth IRA", [("VTI", 3000)]),
+    ]
 
 
-def test_measures() -> None:
-    base = np.array([100.0, 110, 99, 108.9])
-    found = portfolio.measure(100 * np.cumprod([1, 1.2, 0.8, 1.2]), base)
-    assert found["beta"] == pytest.approx(2)
-    assert found["worst_drop"] == pytest.approx(-0.2)
+def prices(monkeypatch: pytest.MonkeyPatch, **series: list[float]) -> list[str]:
+    """Closing prices for the days up to today, and the dates they are on."""
+    count = len(series["SPY"])
+    days = [(date.today() - timedelta(days=count - 1 - n)).isoformat() for n in range(count)]
+
+    def download(symbols: list[str], start: date) -> dict[str, list[tuple[str, float]]]:
+        return {s: list(zip(days, series[s], strict=True)) for s in symbols if s in series}
+
+    monkeypatch.setattr(market, "_download", download)
+    return days
 
 
-def test_history_compares_with_the_market(
+def test_performance_is_that_of_what_was_held_each_day(
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fill(conn, account("i", "Brokerage", 4000, holdings=HELD))
-    days = [(date.today() - timedelta(days=n)).isoformat() for n in range(20, 0, -1)]
+    days = prices(
+        monkeypatch, VTI=[100, 110, 121, 121], AAPL=[100, 100, 100, 200], SPY=[100, 101, 102, 103]
+    )
+    held = conn.execute("SELECT id FROM accounts").fetchone()[0]
+    with conn:
+        conn.execute("DELETE FROM held")
+        conn.executemany(
+            "INSERT INTO held VALUES (?, ?, ?, ?, ?)",
+            [(days[0], held, "VTI", "etf", 1000), (days[2], held, "VTI", "etf", 1000),
+             (days[2], held, "AAPL", "stock", 1000)],
+        )  # fmt: skip
+    found = portfolio.performance(conn, None)
+    assert found is not None and found.since == days[0]
+    # Two days of VTI alone, then one of both. What AAPL did before it was bought, and the
+    # money that bought it, count for nothing.
+    assert found.change == pytest.approx(1.1 * 1.1 * 1.5 - 1)
+    assert found.benchmark_change == pytest.approx(0.03)
+    assert [p.date for p in found.portfolio] == days and found.portfolio[0].value == 0
 
-    def download(symbols: list[str], start: date) -> dict[str, list[tuple[str, float]]]:
-        out = {s: [(d, 100.0 + i) for i, d in enumerate(days)] for s in symbols}
-        out["AAPL"] = out["AAPL"][15:]  # too new to count
-        return out
 
-    monkeypatch.setattr(market, "_download", download)
-    found = portfolio.history(conn, 31)
+def test_performance_starts_with_the_first_record(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("i", "Brokerage", 4500, holdings=HELD))
+    days = prices(monkeypatch, VTI=[100, 90, 80], AAPL=[1, 2, 3], SPY=[100, 101, 102])
+    with conn:
+        conn.execute("UPDATE held SET date = ?", (days[-1],))
+    found = portfolio.performance(conn, None)
     assert found is not None
-    assert found.covered == 0.75
-    assert found.change == pytest.approx(0.19) == found.benchmark_change
-    assert found.portfolio[0].value == 0
+    assert (found.since, len(found.portfolio), found.change) == (days[-1], 1, 0)
+
+
+def test_a_sync_and_typed_holdings_are_put_on_record(
+    conn: sqlite3.Connection, client: TestClient
+) -> None:
+    fill(conn, account("i", "Brokerage", 4500, holdings=HELD))
+    rows = conn.execute("SELECT date, symbol, kind, value FROM held ORDER BY value").fetchall()
+    assert [tuple(r) for r in rows] == [
+        (DAY.isoformat(), "", "cash", 500),  # what the balance has beyond the holdings
+        (DAY.isoformat(), "AAPL", "stock", 1000),
+        (DAY.isoformat(), "VTI", "etf", 3000),
+    ]
+    client.post("/api/portfolio/holdings", json={"symbol": "BND", "shares": 2, "price": 70})
+    today = date.today().isoformat()
+    sql = "SELECT value FROM held WHERE date = ? AND symbol = 'BND'"
+    assert conn.execute(sql, (today,)).fetchone()[0] == 140
+
+
+def test_prices_are_only_fetched_after_the_market_was_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[dict[str, str]] = []
+    answer = {"is_stale": False}
+
+    def call(tool: str, arguments: dict[str, str]) -> dict[str, Any]:
+        asked.append(arguments)
+        return answer
+
+    monkeypatch.setattr(hours, "_call", call)
+
+    def ago(**since: float) -> str:
+        return (accounts.now() - timedelta(**since)).isoformat()
+
+    assert not hours.due("America/New_York", "stock", ago(minutes=4))  # too soon to even ask
+    assert asked == []
+    old = ago(days=3)
+    assert not hours.due("America/New_York", "stock", old)
+    assert not hours.due("America/New_York", "stock", old)
+    assert [a["exchange"] for a in asked] == ["XNYS"]  # the answer is kept for a while
+    since = datetime.fromisoformat(old) - datetime.fromisoformat(asked[0]["timestamp"])
+    assert hours.SETTLE <= since < hours.SETTLE + timedelta(minutes=1)
+    answer = {"is_stale": True}
+    assert hours.due("America/Toronto", "stock", old)
+    assert hours.due("", "crypto", ago(minutes=6))  # never closes
+
+
+def test_prices_without_word_on_the_market_wait_a_quarter_hour() -> None:
+    def ago(minutes: int) -> str:
+        return (accounts.now() - timedelta(minutes=minutes)).isoformat()
+
+    assert not hours.due("America/New_York", "stock", ago(10))
+    assert hours.due("America/New_York", "stock", ago(20))
+    assert hours.is_open("America/New_York") is None
+
+
+def test_a_symbol_without_a_price_is_left_alone_for_a_while(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def nothing(symbol: str) -> None:
+        asked.append(symbol)
+
+    monkeypatch.setattr(market, "_fetch_quote", nothing)
+    market.quotes(conn, ["GONE"])
+    market.quotes(conn, ["GONE"])
+    assert asked == ["GONE"]
 
 
 def test_typed_holdings(client: TestClient) -> None:
@@ -294,7 +490,7 @@ def test_market_data_off_means_no_lookups(client: TestClient) -> None:
     client.post("/api/money/sample")
     assert settings.load().market_data is False
     assert client.get("/api/portfolio").status_code == 200  # conftest fails on any lookup
-    assert client.get("/api/portfolio/history").status_code == 409
+    assert client.get("/api/portfolio/performance").status_code == 409
 
 
 @pytest.mark.parametrize(

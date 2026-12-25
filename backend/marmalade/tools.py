@@ -372,8 +372,10 @@ def _recurring(_args: Json, _setup: Setup) -> Result:
     if not found:
         return Result("No regular bills or subscriptions found in the saved transactions.")
     rows: list[list[Any]] = [
-        [r.merchant, r.category, r.cadence, r.amount, r.monthly, r.next] for r in found
-    ]
+        [r.merchant, r.category, "once so far" if r.cadence == "once" else r.cadence, r.amount,
+         r.monthly, r.next or ""]
+        for r in found
+    ]  # fmt: skip
     columns = ["Merchant", "Category", "How often", "Amount", "Per month", "Next expected"]
     text = _table_text(columns, rows, 60)
     text += f"\nTotal per month: {money(sum(r.monthly for r in found), currency)}"
@@ -446,7 +448,7 @@ def _percent(value: float | None) -> str:
 def _portfolio(_args: Json, setup: Setup) -> Result:
     with closing(connect()) as conn:
         p = portfolio.portfolio(conn, setup.abilities.market_data)
-        past = portfolio.history(conn, 366) if setup.abilities.market_data else None
+        past = portfolio.performance(conn, None) if setup.abilities.market_data else None
     if not p.positions:
         raise ToolError("There are no investments yet.")
     c = p.currency
@@ -467,13 +469,14 @@ def _portfolio(_args: Json, setup: Setup) -> Result:
             "Single stocks by sector: "
             + ", ".join(f"{s.name} {_percent(s.weight)}" for s in p.by_sector)
         )
-    if past:
+    if past and len(past.portfolio) > 1:
         lines.append(
-            f"Today's holdings over the past year: {_percent(past.change)}, S&P 500 "
-            f"{_percent(past.benchmark_change)}; volatility {_percent(past.volatility)}, beta "
-            f"{past.beta or 0:.2f}, worst drop {_percent(past.worst_drop)}. This assumes nothing "
-            "was bought or sold."
+            f"Actual return since {past.since}: {_percent(past.change)}, S&P 500 over the same "
+            f"days {_percent(past.benchmark_change)}. There is no record of what was held "
+            f"before {past.since}."
         )
+    elif past:
+        lines.append(f"Performance has only been recorded since {past.since}, too short to show.")
     lines.append("symbol | name | shares | price | value | weight | cost | gain | gain %")
     for x in p.positions[: setup.rows]:
         lines.append(

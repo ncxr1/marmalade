@@ -274,6 +274,7 @@ export interface Account {
   balance_date: string;
   owed: boolean;
   hidden: boolean;
+  by_hand: boolean;
 }
 
 export interface Connection {
@@ -304,9 +305,16 @@ export interface Recurring {
   cadence: string;
   amount: number;
   monthly: number;
-  last: string;
-  next: string;
+  last: string | null;
+  next: string | null;
   was: number | null;
+  choice: { cadence: string | null; amount: number | null; due: string | null };
+}
+
+export interface Payee {
+  merchant: string;
+  amount: number;
+  last: string;
 }
 
 export interface Budget {
@@ -359,7 +367,7 @@ export interface TransactionFilter {
   search: string;
   category: string;
   account?: number;
-  month: string;
+  period: string; // a month as 2026-12, the last so many days as 30d, or empty for all
 }
 
 export const getMoney = () => request<MoneyOverview>("/api/money");
@@ -371,8 +379,19 @@ export const setCategory = (id: number, category: string, every: boolean) =>
   request<{ changed: number }>(`/api/money/transactions/${id}`, "PATCH", { category, every });
 export const changeAccount = (
   id: number,
-  change: Partial<Pick<Account, "name" | "kind" | "owed" | "hidden">>,
+  change: Partial<Pick<Account, "name" | "kind" | "owed" | "hidden" | "balance">>,
 ) => request<unknown>(`/api/money/accounts/${id}`, "PATCH", change);
+export const addAccount = (account: Pick<Account, "name" | "kind" | "balance">) =>
+  request<unknown>("/api/money/accounts", "POST", account);
+export const removeAccount = (id: number) => request<void>(`/api/money/accounts/${id}`, "DELETE");
+export const saveBill = (change: {
+  merchant: string;
+  wanted?: boolean;
+  cadence?: string | null;
+  amount?: number | null;
+  due?: string | null;
+}) => request<unknown>("/api/money/bills", "PUT", change);
+export const getPayees = () => request<Payee[]>("/api/money/payees");
 export const setBudget = (category: string, monthly: number | null) =>
   request<unknown>("/api/money/budgets", "PUT", { category, monthly });
 export const connectBank = (token: string) =>
@@ -400,10 +419,17 @@ export interface Position {
   day_rate: number | null;
 }
 
+export interface Part {
+  label: string;
+  name: string;
+  value: number;
+}
+
 export interface Slice {
   name: string;
   value: number;
   weight: number;
+  holdings: Part[];
 }
 
 export interface Portfolio {
@@ -421,6 +447,7 @@ export interface Portfolio {
   by_account: Slice[];
   top_weight: number;
   top_five_weight: number;
+  market_open: boolean | null;
   prices: "live" | "last sync";
   as_of: string | null;
   accounts: Account[];
@@ -443,23 +470,21 @@ export interface PortfolioPageData {
   connection: Connection | null;
 }
 
-export interface PortfolioHistory {
+export interface PortfolioPerformance {
+  since: string;
   portfolio: Point[];
   benchmark: Point[];
   covered: number;
   change: number;
   benchmark_change: number;
-  volatility: number;
-  beta: number | null;
-  worst_drop: number;
 }
 
-export type Period = "1m" | "3m" | "6m" | "1y" | "5y";
+export type Period = "1m" | "3m" | "6m" | "1y" | "5y" | "all";
 
 export const getPortfolio = (refresh = false) =>
   request<PortfolioPageData>(`/api/portfolio${refresh ? "?refresh=true" : ""}`);
-export const getPortfolioHistory = (period: Period) =>
-  request<PortfolioHistory | null>(`/api/portfolio/history?period=${period}`);
+export const getPortfolioPerformance = (period: Period) =>
+  request<PortfolioPerformance | null>(`/api/portfolio/performance?period=${period}`);
 export const addHolding = (holding: {
   symbol: string;
   shares: number;

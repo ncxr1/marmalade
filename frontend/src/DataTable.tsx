@@ -30,6 +30,15 @@ export function DataTable({ view }: { view: TableView }) {
     : view.rows;
   const rows = sort ? sortRows(found, sort.column, sort.down) : found;
   const shown = all ? rows : rows.slice(0, FEW);
+  // Money and percentages are colored where a column has both gains and losses in it.
+  const mixed = columns.map(
+    (_, c) =>
+      (units[c] === "money" || units[c] === "percent") &&
+      view.rows.some((row) => Number(row[c]) > 0) &&
+      view.rows.some((row) => Number(row[c]) < 0),
+  );
+  const color = (value: Cell, c: number) =>
+    !mixed[c] || !Number(value) || (hidden && units[c] === "money") ? "" : Number(value) > 0 ? " up" : " down";
   return (
     <figure className="data-table">
       <figcaption>
@@ -75,7 +84,7 @@ export function DataTable({ view }: { view: TableView }) {
             {shown.map((row, r) => (
               <tr key={r}>
                 {row.map((value, c) => (
-                  <td key={c} className={units[c] === "text" ? "" : "number"}>
+                  <td key={c} className={units[c] === "text" ? "" : `number${color(value, c)}`}>
                     {hidden && units[c] === "money" && value !== null
                       ? HIDDEN
                       : typeof value === "string"

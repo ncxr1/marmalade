@@ -1225,6 +1225,10 @@ th button:hover {
   color: var(--text);
 }
 
+th:not([aria-sort]) button:hover::after {
+  content: " ↕";
+}
+
 td {
   padding: 8px 12px 8px 0;
   border-bottom: 1px solid var(--line);
@@ -1393,11 +1397,46 @@ figcaption .text-button {
   padding-top: 10px;
 }
 
-.split li {
+.split li button,
+.split li li {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   min-height: 28px;
+  text-align: left;
+}
+
+.split li button:hover {
+  background: var(--hover);
+}
+
+.split li span .icon {
+  display: inline-block;
+  margin-left: 4px;
+  color: var(--dim);
+  vertical-align: middle;
+}
+
+.split li [aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+
+.split ul ul {
+  padding: 0 0 6px 17px;
+  color: var(--dim);
+}
+
+.split li li {
+  font-size: 13px;
+}
+
+.split li li span {
+  color: var(--text);
+}
+
+.split li small {
+  color: var(--dim);
 }
 
 .split li span {
@@ -1438,7 +1477,7 @@ figcaption .text-button {
 }
 
 .page > main > * {
-  max-width: 880px;
+  max-width: 1100px;
   margin-inline: auto;
 }
 
@@ -1660,7 +1699,9 @@ dd {
 }
 
 .filters .select {
-  flex: 0 1 150px;
+  flex: 0 1 auto;
+  min-width: 150px;
+  max-width: 280px;
 }
 
 .transactions > .dim,
@@ -1686,6 +1727,10 @@ td.in {
   color: var(--good);
 }
 
+td.out {
+  color: var(--bad);
+}
+
 .tag {
   margin-left: 8px;
   padding: 1px 7px;
@@ -1701,9 +1746,15 @@ td.in {
   text-transform: uppercase;
 }
 
+/* A category in a table takes the room its name needs. Letting it shrink cut it to "Inco…". */
 .select.quiet {
-  width: fit-content;
+  width: max-content;
+  min-width: max-content;
   margin-left: -7px;
+}
+
+.select.quiet > button > span {
+  overflow: visible;
 }
 
 .select.quiet > button {
@@ -1820,6 +1871,42 @@ tr:hover .select.quiet > button > .icon,
   text-align: right;
 }
 
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+
+.list-head > p {
+  flex: 1;
+}
+
+.list-head > .button {
+  flex: none;
+}
+
+td.row-action {
+  width: 1%;
+  padding-block: 4px;
+  vertical-align: middle;
+}
+
+.by-hand {
+  text-align: center;
+  padding-top: 12px;
+}
+
+.dialog footer .remove {
+  margin-right: auto;
+}
+
+.dialog .note {
+  padding-top: 8px;
+  font-size: 13px;
+}
+
 .accounts h3 {
   padding-bottom: 2px;
   color: var(--dim);
@@ -1931,12 +2018,23 @@ tr:hover .select.quiet > button > .icon,
   display: flex;
   align-items: center;
   min-height: 56px;
-  padding: 0 10px 0 18px;
+  padding: 0 10px;
 }
 
-.side-chat > header h2 {
+.side-chat > header .model-menu {
   flex: 1;
+  min-width: 0;
+}
+
+.side-chat .model-menu .menu-button {
+  max-width: 100%;
   font-size: 14px;
+}
+
+.side-chat .model-menu .menu-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .side-chat .chat.empty {
@@ -2279,10 +2377,6 @@ tr:hover .select.quiet > button > .icon,
   }
 
   .holdings td:first-child {
-    max-width: 120px;
-  }
-
-  .transactions .select.quiet {
     max-width: 120px;
   }
 

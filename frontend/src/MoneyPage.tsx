@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 
 import { syncBank } from "./api";
 import type { Conversation, MoneyOverview, TransactionFilter } from "./api";
-import { Accounts } from "./Accounts";
+import { Accounts, AddAccount } from "./Accounts";
 import { Assistant } from "./Assistant";
+import { Bills } from "./Bills";
 import { Budgets } from "./Budgets";
 import { Chart } from "./charts";
 import { ConnectBank } from "./ConnectBank";
-import { ago, longDate, monthName, percent } from "./format";
+import { ago, monthName, percent } from "./format";
 import { Icon } from "./icons";
 import { PageHeader } from "./PageHeader";
 import { useMoney } from "./privacy";
@@ -21,10 +22,10 @@ const TABS: readonly (readonly [Tab, string])[] = [
   ["overview", "Overview"],
   ["transactions", "Transactions"],
   ["budgets", "Budgets"],
-  ["bills", "Bills"],
+  ["bills", "Recurring"],
   ["accounts", "Accounts"],
 ];
-const EVERYTHING: TransactionFilter = { search: "", category: "", month: "" };
+const EVERYTHING: TransactionFilter = { search: "", category: "", period: "" };
 const SUGGESTIONS = [
   "How is this month going compared to last month?",
   "Where could I cut back?",
@@ -135,7 +136,7 @@ function Overview({
           <ul className="bars">
             {shown.categories.map(({ category, amount }) => (
               <li key={category}>
-                <button type="button" onClick={() => onFilter({ ...EVERYTHING, category, month: shown.month })}>
+                <button type="button" onClick={() => onFilter({ ...EVERYTHING, category, period: shown.month })}>
                   <span>{category}</span>
                   <i>
                     <b style={{ width: `${Math.max(0, (amount / most) * 100)}%` }} />
@@ -182,48 +183,6 @@ function Overview({
   );
 }
 
-function Bills({ data, onFilter }: { data: MoneyOverview; onFilter: (filter: TransactionFilter) => void }) {
-  const money = useMoney(data.totals.currency);
-  const monthly = data.recurring.reduce((sum, r) => sum + r.monthly, 0);
-  if (!data.recurring.length) {
-    return <p className="dim">Nothing repeats often enough yet. Bills show up here after three payments.</p>;
-  }
-  return (
-    <>
-      <p className="dim">
-        {data.recurring.length} bills and subscriptions, about {money(monthly)} a month.
-      </p>
-      <table className="wide">
-        <thead>
-          <tr>
-            <th>Merchant</th>
-            <th className="minor">Category</th>
-            <th className="minor">How often</th>
-            <th>Next expected</th>
-            <th className="number">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.recurring.map((r) => (
-            <tr key={r.merchant}>
-              <td>
-                <button type="button" className="text-button plain" onClick={() => onFilter({ ...EVERYTHING, search: r.merchant })}>
-                  {r.merchant}
-                </button>
-                {r.was !== null && <em className="tag">Was {money(r.was)}</em>}
-              </td>
-              <td className="minor">{r.category}</td>
-              <td className="minor capital">{r.cadence}</td>
-              <td className="nowrap">{longDate(r.next)}</td>
-              <td className="number">{money(r.amount)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
-  );
-}
-
 export function MoneyPage({
   data,
   problem,
@@ -248,6 +207,7 @@ export function MoneyPage({
   const [syncing, setSyncing] = useState(false);
   const [syncProblem, setSyncProblem] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const link = data?.connection;
 
   const show = (next: TransactionFilter) => {
@@ -278,7 +238,17 @@ export function MoneyPage({
         </PageHeader>
         {problem && <p className="problem">{problem}</p>}
         {!data && !problem && <p className="dim">Loading…</p>}
-        {data && !data.accounts.length && !link && <ConnectBank sample={false} onDone={onChanged} />}
+        {data && !data.accounts.length && !link && (
+          <>
+            <ConnectBank sample={false} onDone={onChanged} />
+            <p className="by-hand">
+              <button type="button" className="text-button" onClick={() => setAdding(true)}>
+                Or add an account by hand
+              </button>
+            </p>
+          </>
+        )}
+        {adding && <AddAccount onClose={() => setAdding(false)} onChanged={onChanged} />}
         {data && (data.accounts.length > 0 || link) && (
           <>
             {link?.kind === "sample" && (
@@ -316,7 +286,7 @@ export function MoneyPage({
               <Transactions data={data} filter={filter} onFilter={setFilter} onChanged={onChanged} />
             )}
             {tab === "budgets" && <Budgets data={data} onChanged={onChanged} />}
-            {tab === "bills" && <Bills data={data} onFilter={show} />}
+            {tab === "bills" && <Bills data={data} onFilter={show} onChanged={onChanged} />}
             {tab === "accounts" && <Accounts accounts={data.accounts} onChanged={onChanged} />}
           </>
         )}

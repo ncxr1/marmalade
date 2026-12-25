@@ -11,6 +11,7 @@ flowchart LR
     TOOLS --> DB
     API -.->|"if connected"| SF["SimpleFIN"]
     API -.->|"if turned on"| YF["Yahoo Finance"]
+    API -.->|"if turned on"| TR["Time Regulator"]
 ```
 
 Unless you choose an online model, everything runs on your machine. The backend listens on `127.0.0.1` only.

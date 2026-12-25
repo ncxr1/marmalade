@@ -17,10 +17,11 @@ from typing import Any
 from pydantic import BaseModel
 
 from marmalade.config import data_dir
+from marmalade.money import hours
 from marmalade.money.accounts import now, today
 
-FRESH_QUOTE = timedelta(minutes=15)
 BENCHMARK = "SPY"
+BENCHMARK_ZONE = "America/New_York"
 SYMBOL = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$")
 RANGES = {"1m": 31, "3m": 92, "6m": 183, "1y": 366, "5y": 1827}
 COINS = {"BTC", "ETH", "SOL", "ADA", "XRP", "DOGE", "LTC", "DOT", "AVAX", "LINK"}
@@ -39,6 +40,7 @@ class Quote(BaseModel):
     price: float
     previous_close: float | None
     fetched_at: str
+    zone: str = ""  # the exchange's time zone
 
 
 def yahoo_symbol(symbol: str, kind: str = "") -> str:
@@ -87,6 +89,7 @@ def _fetch_quote(symbol: str) -> Quote | None:
         price=price,
         previous_close=_number(info.get("regularMarketPreviousClose") or info.get("previousClose")),
         fetched_at=now().isoformat(timespec="seconds"),
+        zone=str(info.get("exchangeTimezoneName") or ""),
     )
 
 
@@ -95,30 +98,42 @@ def saved_quotes(conn: sqlite3.Connection) -> dict[str, Quote]:
     return {r["symbol"]: Quote(**{k: r[k] for k in Quote.model_fields}) for r in rows}
 
 
+# What Yahoo had nothing for, and when, so that it isn't asked about on every look.
+_nothing: dict[str, datetime] = {}
+
+
+def _asked_lately(key: str) -> bool:
+    return key in _nothing and now() - _nothing[key] < hours.EVERY
+
+
 def quotes(
     conn: sqlite3.Connection, symbols: Iterable[str], fresh: bool = False
 ) -> dict[str, Quote]:
-    """Quotes for Yahoo symbols, fetched again after a quarter of an hour. When a fetch fails
-    the last saved quote is given, with its real time on it."""
+    """Quotes for Yahoo symbols, fetched again when their market has been open since. When a
+    fetch fails the last saved quote is given, with its real time on it."""
     wanted = [s for s in dict.fromkeys(symbols) if SYMBOL.match(s)]
     saved = saved_quotes(conn)
-    moment = now()
-    stale = [
-        s for s in wanted
-        if fresh or s not in saved
-        or moment - datetime.fromisoformat(saved[s].fetched_at) > FRESH_QUOTE
-    ]  # fmt: skip
+
+    def due(symbol: str) -> bool:
+        if _asked_lately(symbol):
+            return False
+        old = saved.get(symbol)
+        return old is None or hours.due(old.zone, old.kind, old.fetched_at)
+
+    stale = [s for s in wanted if fresh or due(s)]
     if stale:
         with ThreadPoolExecutor(4) as pool:
             found = [q for q in pool.map(_fetch_quote, stale) if q]
         with conn:
             conn.executemany(
                 "INSERT OR REPLACE INTO quotes (symbol, name, kind, sector, currency, price, "
-                "previous_close, fetched_at) VALUES (:symbol, :name, :kind, :sector, :currency, "
-                ":price, :previous_close, :fetched_at)",
+                "previous_close, fetched_at, zone) VALUES (:symbol, :name, :kind, :sector, "
+                ":currency, :price, :previous_close, :fetched_at, :zone)",
                 [q.model_dump() for q in found],
             )
         saved.update({q.symbol: q for q in found})
+        for symbol in set(stale) - {q.symbol for q in found}:
+            _nothing[symbol] = now()
     return {s: saved[s] for s in wanted if s in saved}
 
 
@@ -141,26 +156,32 @@ def _download(symbols: list[str], start: date) -> dict[str, list[tuple[str, floa
 def history(
     conn: sqlite3.Connection, symbols: Iterable[str], days: int
 ) -> dict[str, list[tuple[str, float]]]:
-    """Daily closing prices, with dividends counted as reinvested. Saved for the day."""
+    """Daily closing prices, with dividends counted as reinvested. Fetched again when the
+    market has been open since."""
     wanted = [s for s in dict.fromkeys(symbols) if SYMBOL.match(s)]
     since = today() - timedelta(days=days)
     known = {r["symbol"]: r for r in conn.execute("SELECT * FROM price_ranges")}
+    quoted = saved_quotes(conn)
     moment = now()
 
     def missing(symbol: str) -> bool:
+        if _asked_lately(f"history {symbol} {since}"):
+            return False
         row = known.get(symbol)
-        return (
-            row is None
-            or row["since"] > since.isoformat()
-            or moment - datetime.fromisoformat(row["fetched_at"]) > timedelta(hours=8)
-        )
+        if row is None or row["since"] > since.isoformat():
+            return True
+        quote = quoted.get(symbol)
+        zone = BENCHMARK_ZONE if symbol == BENCHMARK else quote.zone if quote else ""
+        return hours.due(zone, quote.kind if quote else "", row["fetched_at"])
 
     needed = [s for s in wanted if missing(s)]
     if needed:
         found = _download(needed, since)
         with conn:
-            for symbol, points in found.items():
+            for symbol in needed:
+                points = found.get(symbol)
                 if not points:
+                    _nothing[f"history {symbol} {since}"] = moment
                     continue
                 conn.execute("DELETE FROM prices WHERE symbol = ?", (symbol,))
                 conn.executemany(

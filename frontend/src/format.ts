@@ -24,6 +24,16 @@ export function percent(rate: number, digits = 1, signed = false): string {
   return `${signed && !zero && rate > 0 ? "+" : ""}${zero ? (0).toFixed(digits) : text}%`;
 }
 
+/** An amount as someone types it, "$1,234.50" included. Null if it isn't one. */
+export function amountFrom(text: string): number | null {
+  const plain = text.replace(/[$,\s]/g, "");
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : null;
+}
+
+/** The day on this computer's own calendar, as 2026-12-31. */
+export const isoDay = (when: Date) =>
+  `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
+
 const compact = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 1,
@@ -64,6 +74,8 @@ export function label(text: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return longDate(text);
   return text;
 }
+
+export const daysSince = (iso: string, now = Date.now()) => Math.floor((now - day(iso).getTime()) / 86_400_000);
 
 export function ago(iso: string, now = Date.now()): string {
   const minutes = Math.round((now - new Date(iso).getTime()) / 60000);

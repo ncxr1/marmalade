@@ -4,6 +4,7 @@ import type { PointerEvent, ReactNode } from "react";
 
 import type { Slice, Unit } from "./api";
 import { axis, cell, label as nice, percent, shortDate } from "./format";
+import { Icon } from "./icons";
 import { useHidden } from "./privacy";
 import { foldSeries, spaced, ticks } from "./scale";
 
@@ -238,30 +239,61 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
 /** One whole split into parts, with the parts listed under it. */
 export function Split({ slices, currency, title }: { slices: Slice[]; currency: string; title: string }) {
   const hidden = useHidden();
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = (name: string) => setOpen(open === name ? null : name);
+  const amount = (value: number) => (hidden ? "••••" : cell(value, "money", currency));
   const parts =
     slices.length <= 8
       ? slices
       : [
           ...slices.slice(0, 7),
-          slices.slice(7).reduce(
-            (sum, s) => ({ name: "Other", value: sum.value + s.value, weight: sum.weight + s.weight }),
-            { name: "Other", value: 0, weight: 0 },
+          slices.slice(7).reduce<Slice>(
+            (sum, s) => ({
+              name: "Other",
+              value: sum.value + s.value,
+              weight: sum.weight + s.weight,
+              holdings: [...sum.holdings, ...s.holdings],
+            }),
+            { name: "Other", value: 0, weight: 0, holdings: [] },
           ),
         ];
   return (
     <div className="split">
       <div className="split-bar" role="img" aria-label={`${title}: ${parts.map((p) => `${p.name} ${percent(p.weight)}`).join(", ")}`}>
         {parts.map((part, n) => (
-          <i key={part.name} data-tip={`${part.name} ${percent(part.weight)}`} style={{ flexGrow: part.weight, background: color(n) }} />
+          <i
+            key={part.name}
+            data-tip={`${part.name} ${percent(part.weight)}`}
+            style={{ flexGrow: part.weight, background: color(n) }}
+            onClick={() => toggle(part.name)}
+          />
         ))}
       </div>
       <ul>
         {parts.map((part, n) => (
           <li key={part.name}>
-            <i style={{ background: color(n) }} />
-            <span>{part.name}</span>
-            <em>{hidden ? "••••" : cell(part.value, "money", currency)}</em>
-            <b>{percent(part.weight)}</b>
+            <button type="button" aria-expanded={open === part.name} onClick={() => toggle(part.name)}>
+              <i style={{ background: color(n) }} />
+              <span>
+                {part.name}
+                <Icon name="down" size={14} />
+              </span>
+              <em>{amount(part.value)}</em>
+              <b>{percent(part.weight)}</b>
+            </button>
+            {open === part.name && (
+              <ul>
+                {part.holdings.map((held, i) => (
+                  <li key={`${held.label} ${i}`}>
+                    <span data-tip={held.name || undefined}>
+                      {held.label} <small>{held.name}</small>
+                    </span>
+                    <em>{amount(held.value)}</em>
+                    <b>{percent(part.value ? (part.weight * held.value) / part.value : 0)}</b>
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>

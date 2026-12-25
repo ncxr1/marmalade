@@ -2,14 +2,22 @@
 """The investment accounts: what is held, what it is worth, what it gained, how it moved."""
 
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from datetime import date, timedelta
 from typing import Any
 
-import numpy as np
 from pydantic import BaseModel, Field
 
-from marmalade.money import market, worth
-from marmalade.money.accounts import Account, add_connection, list_accounts, today
+from marmalade.money import hours, market, worth
+from marmalade.money.accounts import (
+    Account,
+    add_connection,
+    forget_empty_manual,
+    list_accounts,
+    remember_holdings,
+    today,
+)
 from marmalade.money.insights import Point, cents, main_currency
 from marmalade.money.simplefin import is_cash
 
@@ -41,10 +49,17 @@ class Position(BaseModel):
     day_rate: float | None
 
 
+class Part(BaseModel):
+    label: str
+    name: str  # in full, where the label is a ticker symbol
+    value: float
+
+
 class Slice(BaseModel):
     name: str
     value: float
     weight: float
+    holdings: list[Part]  # what is in it, largest first
 
 
 class Portfolio(BaseModel):
@@ -64,14 +79,27 @@ class Portfolio(BaseModel):
     top_five_weight: float
     prices: str  # "live" or "last sync"
     as_of: str | None
+    market_open: bool | None  # None when there is no saying
     accounts: list[Account]
 
 
-def _slices(amounts: dict[str, float], whole: float) -> list[Slice]:
-    ordered = sorted(amounts.items(), key=lambda item: -item[1])
+def _slices(groups: dict[str, list[Part]], whole: float) -> list[Slice]:
+    totals = {name: sum(part.value for part in parts) for name, parts in groups.items()}
     return [
-        Slice(name=n, value=cents(v), weight=v / whole if whole else 0) for n, v in ordered if v > 0
+        Slice(
+            name=name,
+            value=cents(total),
+            weight=total / whole if whole else 0,
+            holdings=sorted(groups[name], key=lambda part: -part.value),
+        )
+        for name, total in sorted(totals.items(), key=lambda item: -item[1])
+        if total > 0
     ]
+
+
+def _part(entry: dict[str, Any], value: float) -> Part:
+    symbol, name = entry["symbol"], entry["name"]
+    return Part(label=symbol or name, name=name if symbol else "", value=cents(value))
 
 
 def _holding_rows(conn: sqlite3.Connection, ids: list[int]) -> list[sqlite3.Row]:
@@ -93,7 +121,7 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
 
     merged: dict[str, dict[str, Any]] = {}
     held: dict[int, float] = defaultdict(float)  # by account, at the bank's own prices
-    by_account: dict[str, float] = defaultdict(float)
+    by_account: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     dates: list[str] = []
 
     def add(key: str, **fields: Any) -> None:
@@ -106,7 +134,7 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
             entry["accounts"].append(fields["account"])
         entry["shares"] += fields["count"]
         entry["value"] += fields["worth"]
-        by_account[fields["account"]] += fields["worth"]
+        by_account[fields["account"]][key] += fields["worth"]
         if fields["paid"] is None:
             entry["known"] = False
         else:
@@ -120,7 +148,7 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
         shares, each = row["shares"], row["cost_per_share"]
         cash = row["kind"] == "cash"
         held[row["account_id"]] += shares * worth.saved_price(row)
-        dates.append(quote.fetched_at if quote else row["as_of"])
+        dates.append(row["as_of"])
         before = quote.previous_close if quote else None
         add(
             "CASH" if cash else row["symbol"] or row["name"],
@@ -188,12 +216,18 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
     invested = sum(p.value for p in noncash)
     moving = [p for p in positions if p.day_change is not None]
     change = sum(p.day_change or 0 for p in moving)
-    kinds: dict[str, float] = defaultdict(float)
-    sectors: dict[str, float] = defaultdict(float)
+    kinds: dict[str, list[Part]] = defaultdict(list)
+    sectors: dict[str, list[Part]] = defaultdict(list)
     for p in positions:
-        kinds[KIND_NAMES.get(p.kind, "Not itemized")] += p.value
+        part = Part(label=p.symbol or p.name, name=p.name if p.symbol else "", value=p.value)
+        kinds[KIND_NAMES.get(p.kind, "Not itemized")].append(part)
         if p.kind == "stock" and p.sector:
-            sectors[p.sector] += p.value
+            sectors[p.sector].append(part)
+    in_accounts = {
+        account: [_part(merged[key], value) for key, value in held_there.items()]
+        for account, held_there in by_account.items()
+    }
+    zone = next((q.zone for q in prices.values() if q.kind != "crypto" and q.zone), "")
     weights = [p.weight for p in noncash]
     return Portfolio(
         currency=currency,
@@ -206,105 +240,115 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
         day_rate=change / (whole - change) if moving and whole > change else None,
         positions=positions,
         by_kind=_slices(kinds, whole),
-        by_sector=_slices(sectors, sum(sectors.values())),
-        by_account=_slices(by_account, whole),
+        by_sector=_slices(sectors, sum(x.value for parts in sectors.values() for x in parts)),
+        by_account=_slices(in_accounts, whole),
         top_weight=weights[0] if weights else 0,
         top_five_weight=sum(weights[:5]),
         prices="live" if prices else "last sync",
-        as_of=max(dates, default=None),
+        # When the prices were fetched; without any, the day the bank gave its own.
+        as_of=max((q.fetched_at for q in prices.values()), default=max(dates, default=None)),
+        market_open=hours.is_open(zone),
         accounts=accounts,
     )
 
 
-class History(BaseModel):
-    """How today's holdings would have moved, beside the S&P 500. Buying and selling in between
-    is not in it, so it is not the return the user actually had."""
+class Performance(BaseModel):
+    """What the holdings returned that were really there on each day, beside the S&P 500. Money
+    put in or taken out is neither a gain nor a loss."""
 
-    portfolio: list[Point]  # percent change since the start
+    since: str  # the first day there is a record of
+    portfolio: list[Point]  # percent change since the start of what is shown
     benchmark: list[Point]
-    covered: float  # share of the holdings, without cash, that has price history
     change: float
     benchmark_change: float
-    volatility: float  # a year's worth, 0 to 1
-    beta: float | None
-    worst_drop: float
+    covered: float  # share of the latest holdings that has price history
 
 
-def measure(values: Any, benchmark: Any) -> dict[str, float | None]:
-    """Volatility, beta and worst drop from two series of daily values."""
-    lib: Any = np  # numpy's own types say little about what these return
-    returns = lib.diff(values) / values[:-1]
-    others = lib.diff(benchmark) / benchmark[:-1]
-    variance = lib.var(others, ddof=1)
-    peak = lib.maximum.accumulate(values)
-    return {
-        "volatility": float(lib.std(returns, ddof=1)) * 252**0.5,
-        "beta": float(lib.cov(returns, others, ddof=1)[0, 1] / variance) if variance > 0 else None,
-        "worst_drop": float(lib.min(values / peak - 1)),
-    }
-
-
-def history(conn: sqlite3.Connection, days: int) -> History | None:
+def _records(conn: sqlite3.Connection) -> dict[str, list[tuple[str | None, float]]]:
+    """For each day on record, the value of each holding by its Yahoo symbol. Cash is "", and a
+    holding that has no symbol to price it by is None."""
     everything = list_accounts(conn, hidden=False)
     currency = main_currency(everything)
-    ids = [a.id for a in everything if a.kind == "investment" and a.currency == currency]
-    rows = _holding_rows(conn, ids)
-    symbols = worth.symbols(rows)
-    if not symbols:
-        return None
-    series = market.history(conn, [*symbols.values(), market.BENCHMARK], days)
-    benchmark = dict(series.get(market.BENCHMARK, []))
-    dates = sorted(benchmark)
-    if len(dates) < 5:
-        return None
-    total, covered, whole = np.zeros(len(dates)), 0.0, 0.0
-    for row in rows:
-        if row["id"] not in symbols:
+    ids = {a.id for a in everything if a.kind == "investment" and a.currency == currency}
+    if not conn.execute("SELECT 1 FROM held LIMIT 1").fetchone():
+        # Holdings from before records were kept: they are known as of the last sync.
+        latest = conn.execute("SELECT max(as_of) FROM holdings").fetchone()[0]
+        if latest:
+            with conn:
+                remember_holdings(conn, date.fromisoformat(latest[:10]))
+    found: dict[str, list[tuple[str | None, float]]] = defaultdict(list)
+    for row in conn.execute("SELECT * FROM held ORDER BY date"):
+        if row["account_id"] not in ids:
             continue
-        points = dict(series.get(symbols[row["id"]], []))
-        value = row["shares"] * worth.saved_price(row)
-        whole += value
-        line = _fill([points.get(d) for d in dates])
-        if line is None:
-            continue  # it didn't trade for the whole period
-        covered += value
-        total += row["shares"] * np.array(line)
-    if covered <= 0:
-        return None
-    base = np.array([benchmark[d] for d in dates])
-    found = measure(total, base)
+        symbol = row["symbol"]
+        if row["kind"] != "cash":
+            symbol = market.yahoo_symbol(symbol, row["kind"]) if symbol else None
+        found[row["date"]].append((symbol, row["value"]))
+    return found
 
-    def percent(values: Any) -> list[Point]:
+
+def _carried(points: list[tuple[str, float]], dates: list[str]) -> list[float | None]:
+    """The close on each of these days, or the last one before it."""
+    days = [day for day, _ in points]
+    return [points[i - 1][1] if (i := bisect_right(days, day)) else None for day in dates]
+
+
+def performance(conn: sqlite3.Connection, days: int | None) -> Performance | None:
+    """Each day's return is that of what was held going into it, and the days are chained."""
+    records = _records(conn)
+    if not records:
+        return None
+    known = sorted(records)
+    start = date.fromisoformat(known[0])
+    if days:
+        start = max(start, today() - timedelta(days=days))
+    symbols = sorted({symbol for rows in records.values() for symbol, _ in rows if symbol})
+    # A couple of weeks more, to have a close to start from.
+    span = (today() - start).days + 14
+    series = market.history(conn, [*symbols, market.BENCHMARK], span)
+    benchmark = series.get(market.BENCHMARK, [])
+    if not benchmark:
+        return None
+    first = max(bisect_right([day for day, _ in benchmark], start.isoformat()) - 1, 0)
+    dates = [day for day, _ in benchmark[first:]]
+    others = [close for _, close in benchmark[first:]]
+    prices = {symbol: _carried(series.get(symbol, []), dates) for symbol in symbols}
+
+    index = [1.0]
+    for i in range(1, len(dates)):
+        rows = records[known[max(bisect_left(known, dates[i]) - 1, 0)]]
+        whole, moved = 0.0, 0.0
+        for symbol, value in rows:
+            if symbol is None:
+                continue
+            ratio = 0.0
+            if symbol:
+                before, after = prices[symbol][i - 1], prices[symbol][i]
+                if not before or after is None:
+                    continue
+                ratio = after / before - 1
+            whole += value
+            moved += value * ratio
+        index.append(index[-1] * (1 + moved / whole if whole else 1))
+
+    latest = records[known[-1]]
+    total = sum(value for _, value in latest)
+    priced = sum(v for symbol, v in latest if symbol == "" or (symbol and symbol in series))
+
+    def percent(values: list[float]) -> list[Point]:
         return [
-            Point(date=d, value=round(float(v) * 100, 3))
-            for d, v in zip(dates, values / values[0] - 1, strict=True)
+            Point(date=day, value=round((value / values[0] - 1) * 100, 3))
+            for day, value in zip(dates, values, strict=True)
         ]
 
-    return History(
-        portfolio=percent(total),
-        benchmark=percent(base),
-        covered=covered / whole if whole else 0,
-        change=float(total[-1] / total[0] - 1),
-        benchmark_change=float(base[-1] / base[0] - 1),
-        volatility=found["volatility"] or 0,
-        beta=found["beta"],
-        worst_drop=found["worst_drop"] or 0,
+    return Performance(
+        since=known[0],
+        portfolio=percent(index),
+        benchmark=percent(others),
+        change=index[-1] - 1,
+        benchmark_change=others[-1] / others[0] - 1,
+        covered=priced / total if total else 0,
     )
-
-
-def _fill(values: list[float | None], most: int = 5) -> list[float] | None:
-    """Carry prices over the odd missing day. None if the series starts late or has a long gap."""
-    first = next((i for i, v in enumerate(values) if v is not None), None)
-    if first is None or first > most:
-        return None
-    last, gap, out = values[first] or 0.0, 0, list[float]()
-    for value in values:
-        gap = 0 if value is not None else gap + 1
-        if gap > most:
-            return None
-        last = value if value is not None else last
-        out.append(last)
-    return out
 
 
 class TypedHolding(BaseModel):
@@ -337,7 +381,7 @@ def _typed_account(conn: sqlite3.Connection, account_id: int | None) -> int:
         return account_id
     existing = conn.execute(
         "SELECT a.id FROM accounts a JOIN connections c ON c.id = a.connection_id "
-        "WHERE c.kind = 'manual'"
+        "WHERE c.kind = 'manual' AND a.source_id = 'manual'"
     ).fetchone()
     if existing:
         return existing["id"]
@@ -352,11 +396,12 @@ def _typed_account(conn: sqlite3.Connection, account_id: int | None) -> int:
 
 
 def _refresh_typed_balance(conn: sqlite3.Connection) -> None:
-    """An account that only exists here is worth what is typed into it."""
+    """The account that collects typed holdings is worth what they are."""
     for row in conn.execute(
         "SELECT a.id, (SELECT coalesce(sum(shares * coalesce(price, cost_per_share, 0)), 0) "
         "FROM holdings WHERE account_id = a.id) AS worth FROM accounts a "
-        "JOIN connections c ON c.id = a.connection_id WHERE c.kind = 'manual'"
+        "JOIN connections c ON c.id = a.connection_id "
+        "WHERE c.kind = 'manual' AND a.source_id = 'manual'"
     ).fetchall():
         day = today().isoformat()
         conn.execute(
@@ -392,6 +437,7 @@ def add_holding(conn: sqlite3.Connection, item: TypedHolding, live: bool) -> int
              today().isoformat()),
         )  # fmt: skip
         _refresh_typed_balance(conn)
+        remember_holdings(conn, today())
     assert cursor.lastrowid is not None
     return cursor.lastrowid
 
@@ -402,11 +448,13 @@ def remove_holding(conn: sqlite3.Connection, holding_id: int) -> bool:
             "DELETE FROM holdings WHERE id = ? AND typed = 1", (holding_id,)
         ).rowcount
         conn.execute(
-            "DELETE FROM connections WHERE kind = 'manual' AND NOT EXISTS (SELECT 1 FROM "
-            "accounts a JOIN holdings h ON h.account_id = a.id WHERE "
-            "a.connection_id = connections.id)"
+            "DELETE FROM accounts WHERE source_id = 'manual' AND connection_id IN "
+            "(SELECT id FROM connections WHERE kind = 'manual') AND NOT EXISTS "
+            "(SELECT 1 FROM holdings h WHERE h.account_id = accounts.id)"
         )
+        forget_empty_manual(conn)
         _refresh_typed_balance(conn)
+        remember_holdings(conn, today())
     return gone > 0
 
 

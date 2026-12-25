@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useState } from "react";
 
-import { addHolding, getPortfolio, getPortfolioHistory, removeHolding } from "./api";
-import type { Conversation, Period, PortfolioHistory, PortfolioPageData, Position } from "./api";
+import { addHolding, getPortfolio, getPortfolioPerformance, removeHolding } from "./api";
+import type { Conversation, Period, PortfolioPageData, PortfolioPerformance, Position } from "./api";
 import { Assistant } from "./Assistant";
 import { Chart, Split } from "./charts";
-import { MISSING, ago, change, longDate, percent } from "./format";
+import { MISSING, ago, change, daysSince, longDate, percent } from "./format";
 import { PageHeader } from "./PageHeader";
 import { useHidden, useMoney } from "./privacy";
 import { useSettings } from "./settingsContext";
 import { Choice, Dialog, IconButton } from "./ui";
 
-const PERIODS: readonly (readonly [Period, string])[] = [
-  ["1m", "1M"],
-  ["3m", "3M"],
-  ["6m", "6M"],
-  ["1y", "1Y"],
-  ["5y", "5Y"],
+const PERIODS: readonly (readonly [Period, string, number])[] = [
+  ["1m", "1M", 31],
+  ["3m", "3M", 92],
+  ["6m", "6M", 183],
+  ["1y", "1Y", 366],
+  ["5y", "5Y", 1827],
 ];
+const PRICES_EVERY = 5 * 60_000;
 const SUGGESTIONS = [
   "How concentrated is my portfolio?",
   "Which holdings gained and lost the most?",
@@ -27,71 +28,83 @@ const SUGGESTIONS = [
 
 const tone = (value: number | null) => (!value ? "" : value > 0 ? "up" : "down");
 
-function Performance() {
-  const [period, setPeriod] = useState<Period>("1y");
-  const [found, setFound] = useState<{ period: Period; history: PortfolioHistory | null } | null>(null);
+// What was shown last, so that coming back to the page shows it at once.
+let keptPage: PortfolioPageData | null = null;
+const keptPerformance = new Map<Period, PortfolioPerformance | null>();
+
+/** "A", "A and B", "A, B and C". */
+function listed(names: string[]): string {
+  const last = names.at(-1) ?? "";
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${last}` : last;
+}
+
+function Performance({ stamp }: { stamp: string }) {
+  const [period, setPeriod] = useState<Period>("all");
+  const [found, setFound] = useState<{ period: Period; performance: PortfolioPerformance | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    getPortfolioHistory(period)
-      .then((history) => {
+    getPortfolioPerformance(period)
+      .then((performance) => {
+        keptPerformance.set(period, performance);
         if (!current) return;
         setProblem(null);
-        setFound({ period, history });
+        setFound({ period, performance });
       })
       .catch((error: Error) => current && setProblem(error.message));
     return () => {
       current = false;
     };
-  }, [period]);
-  const history = found?.history;
+  }, [period, stamp]);
+  const kept = keptPerformance.get(period);
+  const shown = found?.period === period || kept === undefined ? found : { period, performance: kept };
+  const performance = shown?.performance;
+  // Only the periods that leave something out of what is on record.
+  const tracked = performance ? daysSince(performance.since) : 0;
+  const shorter = PERIODS.filter(([, , days]) => days < tracked).map(([id, name]) => [id, name] as const);
   return (
     <section>
       <div className="section-head">
-        <h2>Today's holdings against the market</h2>
-        <Choice label="Period" value={period} options={PERIODS} onChange={setPeriod} />
+        <h2>Your performance</h2>
+        {shorter.length > 0 && (
+          <Choice label="Period" value={period} options={[...shorter, ["all", "All"] as const]} onChange={setPeriod} />
+        )}
       </div>
       {problem && <p className="problem">{problem}</p>}
-      {!found && !problem && <p className="dim">Getting prices…</p>}
-      {found && !history && <p className="dim">There isn't enough price history for this period.</p>}
-      {history && (
-        <div className={found.period !== period ? "stale" : ""}>
+      {!shown && !problem && <p className="dim">Getting prices…</p>}
+      {shown && !performance && <p className="dim">There are no prices to work it out from.</p>}
+      {performance && performance.portfolio.length < 2 && (
+        <p className="dim">
+          Marmalade started keeping track on {longDate(performance.since)} and can't see what you held before. The
+          chart appears after the next day the market trades.
+        </p>
+      )}
+      {performance && performance.portfolio.length > 1 && (
+        <div className={shown.period !== period ? "stale" : ""}>
           <Chart
             kind="line"
-            title="Growth of your holdings and the S&P 500 in percent"
-            labels={history.portfolio.map((p) => p.date)}
+            title="Your return and the S&P 500 in percent"
+            labels={performance.portfolio.map((p) => p.date)}
             series={[
-              { name: "Your holdings", values: history.portfolio.map((p) => p.value) },
-              { name: "S&P 500", values: history.benchmark.map((p) => p.value) },
+              { name: "You", values: performance.portfolio.map((p) => p.value) },
+              { name: "S&P 500", values: performance.benchmark.map((p) => p.value) },
             ]}
             unit="percent"
           />
           <dl className="stats">
             <div>
-              <dt>Your holdings</dt>
-              <dd>{percent(history.change, 1, true)}</dd>
+              <dt>You</dt>
+              <dd className={tone(performance.change)}>{percent(performance.change, 1, true)}</dd>
             </div>
             <div>
               <dt>S&amp;P 500</dt>
-              <dd>{percent(history.benchmark_change, 1, true)}</dd>
-            </div>
-            <div data-tip="How much the value swings in a year. The S&P 500 is usually around 15%.">
-              <dt>Volatility</dt>
-              <dd>{percent(history.volatility)}</dd>
-            </div>
-            <div data-tip="How strongly it moves with the S&P 500. 1 is the same, above 1 is more.">
-              <dt>Beta</dt>
-              <dd>{history.beta === null ? MISSING : history.beta.toFixed(2)}</dd>
-            </div>
-            <div data-tip="The largest fall from a high point in this period.">
-              <dt>Worst drop</dt>
-              <dd>{percent(history.worst_drop)}</dd>
+              <dd className={tone(performance.benchmark_change)}>{percent(performance.benchmark_change, 1, true)}</dd>
             </div>
           </dl>
           <p className="dim">
-            This is how what you hold today would have done, dividends included. It isn't your own return, because
-            earlier buying and selling isn't in it.
-            {history.covered < 0.995 && ` Covers ${percent(history.covered, 0)} of your holdings.`}
+            What you really held each day since {longDate(performance.since)}, dividends included. Money you add or
+            take out doesn't count as a gain or a loss. There is no record from before that day.
+            {performance.covered < 0.995 && ` Covers ${percent(performance.covered, 0)} of your holdings.`}
           </p>
         </div>
       )}
@@ -99,7 +112,7 @@ function Performance() {
   );
 }
 
-type SortKey = "name" | "value" | "gain" | "gain_rate" | "day_rate";
+type SortKey = "name" | "shares" | "price" | "value" | "gain" | "day_rate";
 
 function Holdings({ positions, live }: { positions: Position[]; live: boolean }) {
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "value", down: true });
@@ -124,8 +137,8 @@ function Holdings({ positions, live }: { positions: Position[]; live: boolean })
       <thead>
         <tr>
           {head("name", "Holding", "")}
-          <th className="number shares">Shares</th>
-          <th className="number price">Price</th>
+          {head("shares", "Shares", "number shares")}
+          {head("price", "Price", "number price")}
           {head("value", "Value")}
           {live && head("day_rate", "Today", "number today")}
           {head("gain", "Gain")}
@@ -265,7 +278,7 @@ export function PortfolioPage({
   onChatCreated: () => void;
   onExpand: (id: string) => void;
 }) {
-  const [data, setData] = useState<PortfolioPageData | null>(null);
+  const [data, setData] = useState(keptPage);
   const [problem, setProblem] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -277,6 +290,7 @@ export function PortfolioPage({
     (refresh = false) =>
       getPortfolio(refresh)
         .then((found) => {
+          keptPage = found;
           setData(found);
           setProblem(null);
         })
@@ -284,11 +298,17 @@ export function PortfolioPage({
     [],
   );
   useEffect(() => void load(), [load, market]);
+  // Prices move while the page is open. Nothing is fetched while the market is shut.
+  useEffect(() => {
+    const timer = setInterval(() => void (document.hidden || load()), PRICES_EVERY);
+    return () => clearInterval(timer);
+  }, [load]);
 
   const p = data?.portfolio;
   const money = useMoney(p?.currency);
   const signed = (value: number) => (hidden ? "••••" : change(value, p?.currency));
   const live = p?.prices === "live";
+  const unpaid = p?.positions.filter((x) => x.kind !== "cash" && x.gain === null).map((x) => x.symbol || x.name) ?? [];
   const update = () => {
     setRefreshing(true);
     void load(true).finally(() => setRefreshing(false));
@@ -303,8 +323,14 @@ export function PortfolioPage({
       <main>
         <PageHeader title="Portfolio" assistant={assistant} onAssistant={() => onAssistant(!assistant)}>
           {live && (
-            <button type="button" className="button sync" disabled={refreshing} onClick={update}>
-              {refreshing ? "Updating…" : `Prices ${p.as_of ? ago(p.as_of) : ""}`}
+            <button
+              type="button"
+              className="button sync"
+              disabled={refreshing}
+              onClick={update}
+              data-tip={`Prices from ${p.as_of ? ago(p.as_of) : "earlier"}. Click to fetch them now.`}
+            >
+              {refreshing ? "Updating…" : p.market_open === false ? "Market closed" : `Prices ${p.as_of ? ago(p.as_of) : ""}`}
             </button>
           )}
         </PageHeader>
@@ -342,7 +368,7 @@ export function PortfolioPage({
                   </div>
                 )}
                 {p.gain !== null && (
-                  <div data-tip={p.cost_coverage < 0.995 ? `What you paid is known for ${percent(p.cost_coverage, 0)} of it` : undefined}>
+                  <div>
                     <dt>Gain since you bought</dt>
                     <dd className={tone(p.gain)}>
                       {signed(p.gain)} <small>{percent(p.gain_rate ?? 0, 1, true)}</small>
@@ -358,16 +384,20 @@ export function PortfolioPage({
                   <dd>{percent(p.top_five_weight)}</dd>
                 </div>
               </dl>
-              {p.gain !== null && p.cost_coverage < 0.995 && (
-                <p className="dim">What you paid is known for {percent(p.cost_coverage, 0)} of it, so the gain covers that part.</p>
+              {p.gain !== null && unpaid.length > 0 && (
+                <p className="dim">
+                  The gain leaves out {listed(unpaid)}, because there is no record of what you paid for{" "}
+                  {unpaid.length === 1 ? "it" : "them"}.
+                </p>
               )}
             </section>
             {market ? (
-              <Performance key={p.positions.map((held) => `${held.symbol} ${held.shares}`).join()} />
+              <Performance stamp={`${p.as_of} ${p.value}`} />
             ) : (
               <p className="banner">
                 These are the prices from {p.as_of ? longDate(p.as_of) : "your last sync"}. Live prices and performance
-                come from Yahoo Finance, which is sent only the ticker symbols.{" "}
+                come from Yahoo Finance, which is sent only the ticker symbols. Time Regulator says when the market has
+                been open.{" "}
                 <button type="button" className="text-button" onClick={() => void changeSettings({ market_data: true })}>
                   Turn on
                 </button>

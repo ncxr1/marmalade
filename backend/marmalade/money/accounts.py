@@ -2,6 +2,7 @@
 """Saving bank data: connections, accounts, transactions, holdings and what the user changed."""
 
 import json
+import secrets
 import sqlite3
 import threading
 from contextlib import closing
@@ -18,7 +19,14 @@ from marmalade.money.categories import categorize, merchant_of
 ACCESS = "simplefin-access"
 KINDS = ("cash", "savings", "credit", "loan", "investment", "other")
 Kind = Literal["cash", "savings", "credit", "loan", "investment", "other"]
+DEBTS = ("credit", "loan")
 FRESH = timedelta(hours=20)
+# `by_hand`: added by the user, who keeps its balance. The account that collects typed holdings
+# is worth what those holdings are, so it isn't one.
+ACCOUNTS = (
+    "SELECT a.*, c.kind = 'manual' AND a.source_id != 'manual' AS by_hand "
+    "FROM accounts a JOIN connections c ON c.id = a.connection_id"
+)
 
 _syncing = threading.Lock()
 
@@ -43,6 +51,17 @@ class Account(BaseModel):
     balance_date: str
     owed: bool
     hidden: bool
+    by_hand: bool
+
+
+class NewAccount(BaseModel):
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    kind: Kind
+    balance: float = Field(ge=-1e12, le=1e12)  # for a card or loan, what is owed
+
+
+class AccountError(Exception):
+    pass
 
 
 class AccountChange(BaseModel):
@@ -50,6 +69,7 @@ class AccountChange(BaseModel):
     kind: Kind | None = None
     owed: bool | None = None
     hidden: bool | None = None
+    balance: float | None = Field(default=None, ge=-1e12, le=1e12)  # only one kept by hand
 
 
 def now() -> datetime:
@@ -122,8 +142,8 @@ def _account(row: sqlite3.Row) -> Account:
 
 
 def list_accounts(conn: sqlite3.Connection, hidden: bool = True) -> list[Account]:
-    where = "" if hidden else "WHERE hidden = 0"
-    rows = conn.execute(f"SELECT * FROM accounts {where} ORDER BY institution, name, id").fetchall()
+    where = "" if hidden else "WHERE a.hidden = 0"
+    rows = conn.execute(f"{ACCOUNTS} {where} ORDER BY a.institution, a.name, a.id").fetchall()
     return [_account(row) for row in rows]
 
 
@@ -133,17 +153,61 @@ def _signed(balance: float, owed: bool) -> float:
     return -abs(balance) if owed else balance
 
 
+def _owing(amount: float, kind: str) -> float:
+    """A card or loan typed in by hand counts against you, however the number was written."""
+    return -abs(amount) if kind in DEBTS else amount
+
+
+def _keep_balance(conn: sqlite3.Connection, account_id: int, balance: float) -> None:
+    day = today().isoformat()
+    conn.execute(
+        "UPDATE accounts SET balance = ?, balance_date = ? WHERE id = ?",
+        (balance, day, account_id),
+    )
+    conn.execute(
+        "INSERT INTO balances VALUES (?, ?, ?) "
+        "ON CONFLICT DO UPDATE SET balance = excluded.balance",
+        (account_id, day, balance),
+    )
+
+
+def add_account(conn: sqlite3.Connection, new: NewAccount, currency: str) -> int:
+    """An account for a bank or lender that can't be connected."""
+    with conn:
+        row = conn.execute("SELECT id FROM connections WHERE kind = 'manual' LIMIT 1").fetchone()
+        connection_id = row["id"] if row else add_connection(conn, "manual")
+        cursor = conn.execute(
+            "INSERT INTO accounts (connection_id, source_id, institution, name, kind, "
+            "kind_chosen, currency, balance, balance_date, owed) VALUES (?,?,?,?,?,1,?,0,?,?)",
+            (connection_id, f"hand-{secrets.token_hex(8)}", "Added by you", new.name.strip(),
+             new.kind, currency, today().isoformat(), int(new.kind in DEBTS)),
+        )  # fmt: skip
+        assert cursor.lastrowid is not None
+        _keep_balance(conn, cursor.lastrowid, _owing(new.balance, new.kind))
+    return cursor.lastrowid
+
+
 def change_account(conn: sqlite3.Connection, account_id: int, change: AccountChange) -> bool:
-    row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    row = conn.execute(f"{ACCOUNTS} WHERE a.id = ?", (account_id,)).fetchone()
     if row is None:
         return False
     values = change.model_dump(exclude_none=True)
-    if "kind" in values:
-        values["kind_chosen"] = 1
-    if "owed" in values:
+    typed = values.pop("balance", None)
+    balance = None
+    if row["by_hand"]:
+        # Its sign follows from what it is, so there is no separate "money I owe" to set.
+        kind = values.get("kind", row["kind"])
+        before = abs(row["balance"]) if row["kind"] in DEBTS else row["balance"]
+        balance = _owing(before if typed is None else typed, kind)
+        values["owed"] = int(kind in DEBTS)
+    elif typed is not None:
+        raise AccountError("That balance comes from your bank.")
+    elif "owed" in values:
         values["owed"] = int(values["owed"])
         # Turning it off gives back the plain number until the next sync brings the bank's own.
         values["balance"] = -abs(row["balance"]) if values["owed"] else abs(row["balance"])
+    if "kind" in values:
+        values["kind_chosen"] = 1
     if "hidden" in values:
         values["hidden"] = int(values["hidden"])
     if values:
@@ -159,7 +223,27 @@ def change_account(conn: sqlite3.Connection, account_id: int, change: AccountCha
                     "ELSE abs(balance) END WHERE account_id = ?",
                     (values["owed"], account_id),
                 )
+            if balance is not None and balance != row["balance"]:
+                _keep_balance(conn, account_id, balance)
     return True
+
+
+def remove_account(conn: sqlite3.Connection, account_id: int) -> bool:
+    """Only one added by hand. A bank's accounts go when the bank is disconnected."""
+    row = conn.execute(f"{ACCOUNTS} WHERE a.id = ?", (account_id,)).fetchone()
+    if row is None or not row["by_hand"]:
+        return False
+    with conn:
+        conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+        forget_empty_manual(conn)
+    return True
+
+
+def forget_empty_manual(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "DELETE FROM connections WHERE kind = 'manual' AND NOT EXISTS "
+        "(SELECT 1 FROM accounts a WHERE a.connection_id = connections.id)"
+    )
 
 
 def rules(conn: sqlite3.Connection) -> dict[str, str]:
@@ -204,6 +288,7 @@ def save(
             )
             _save_transactions(conn, account_id, kind, found.transactions, chosen)
             _save_holdings(conn, account_id, found)
+        remember_holdings(conn, day)
 
 
 def _save_transactions(
@@ -261,6 +346,32 @@ def _save_holdings(
             for h in found.holdings
         ],
     )  # fmt: skip
+
+
+def remember_holdings(conn: sqlite3.Connection, day: date) -> None:
+    """Keep what is held on this day. Performance can only be worked out from these records, as
+    a bank says what is held now and never what was held before."""
+    rows = conn.execute(
+        "SELECT h.account_id, h.symbol, h.name, h.kind, a.balance, "
+        "h.shares * coalesce(h.price, h.cost_per_share, 0) AS value "
+        "FROM holdings h JOIN accounts a ON a.id = h.account_id WHERE a.kind = 'investment'"
+    ).fetchall()
+    held: dict[tuple[int, str, str], float] = {}
+    rest: dict[int, float] = {}  # what a balance has beyond its holdings, which is cash
+    for row in rows:
+        account = row["account_id"]
+        cash = row["kind"] == "cash" or simplefin.is_cash(row["symbol"], row["name"])
+        key = (account, "" if cash else row["symbol"], "cash" if cash else row["kind"])
+        held[key] = held.get(key, 0) + row["value"]
+        rest[account] = rest.get(account, row["balance"]) - row["value"]
+    for account, amount in rest.items():
+        if amount > 0:
+            held[(account, "", "cash")] = held.get((account, "", "cash"), 0) + amount
+    conn.execute("DELETE FROM held WHERE date = ?", (day.isoformat(),))
+    conn.executemany(
+        "INSERT INTO held VALUES (?, ?, ?, ?, ?)",
+        [(day.isoformat(), *key, value) for key, value in held.items()],
+    )
 
 
 def mark_transfers(conn: sqlite3.Connection) -> int:

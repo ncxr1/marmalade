@@ -58,13 +58,13 @@ def transactions(
     search: str = "",
     category: str = "",
     account: int | None = None,
-    month: str = "",
+    period: str = "",
     offset: int = 0,
     limit: int = 100,
 ) -> insights.TransactionPage:
     with closing(connect()) as conn:
         return insights.transactions(
-            conn, search, category, account, month, max(0, offset), max(1, min(limit, 5000))
+            conn, search, category, account, period, max(0, offset), max(1, min(limit, 5000))
         )
 
 
@@ -84,12 +84,46 @@ def change_transaction(transaction_id: int, body: CategoryChange) -> dict[str, i
     return {"changed": changed}
 
 
+@router.post("/money/accounts", status_code=201)
+def add_account(body: accounts.NewAccount) -> dict[str, int]:
+    with closing(connect()) as conn:
+        currency = insights.main_currency(accounts.list_accounts(conn))
+        return {"id": accounts.add_account(conn, body, currency)}
+
+
 @router.patch("/money/accounts/{account_id}")
 def change_account(account_id: int, body: accounts.AccountChange) -> dict[str, bool]:
     with closing(connect()) as conn:
-        if not accounts.change_account(conn, account_id, body):
-            raise HTTPException(404, "No such account")
+        try:
+            found = accounts.change_account(conn, account_id, body)
+        except accounts.AccountError as error:
+            raise HTTPException(422, str(error)) from error
+    if not found:
+        raise HTTPException(404, "No such account")
     return {"changed": True}
+
+
+@router.delete("/money/accounts/{account_id}", status_code=204)
+def remove_account(account_id: int) -> None:
+    with closing(connect()) as conn:
+        if not accounts.remove_account(conn, account_id):
+            raise HTTPException(404, "No such account added by hand")
+
+
+@router.put("/money/bills")
+def change_bill(body: insights.BillChange) -> dict[str, bool]:
+    with closing(connect()) as conn:
+        try:
+            insights.set_bill(conn, body)
+        except insights.BillError as error:
+            raise HTTPException(422, str(error)) from error
+    return {"changed": True}
+
+
+@router.get("/money/payees")
+def payees() -> list[insights.Payee]:
+    with closing(connect()) as conn:
+        return insights.payees(conn)
 
 
 class BudgetChange(BaseModel):
@@ -159,14 +193,14 @@ def read_portfolio(refresh: bool = False) -> dict[str, Any]:
     return {"portfolio": found, "typed": typed, "market_data": live, "connection": link}
 
 
-@router.get("/portfolio/history")
-def portfolio_history(period: str = "1y") -> portfolio.History | None:
+@router.get("/portfolio/performance")
+def portfolio_performance(period: str = "all") -> portfolio.Performance | None:
     if not settings.load().market_data:
         raise HTTPException(409, "Market data is off.")
-    if period not in market.RANGES:
+    if period != "all" and period not in market.RANGES:
         raise HTTPException(422, "No such period")
     with closing(connect()) as conn:
-        return portfolio.history(conn, market.RANGES[period])
+        return portfolio.performance(conn, market.RANGES.get(period))
 
 
 @router.post("/portfolio/holdings", status_code=201)

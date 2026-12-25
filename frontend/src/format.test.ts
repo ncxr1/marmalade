@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { sortRows } from "./DataTable";
-import { ago, axis, cell, change, label, money, percent, toCsv, tokens } from "./format";
+import { ago, amountFrom, axis, cell, change, isoDay, label, money, percent, toCsv, tokens } from "./format";
 
 describe("amounts", () => {
   it("writes money with its sign and never a negative zero", () => {
@@ -28,6 +28,16 @@ describe("amounts", () => {
   it("leaves empty cells empty", () => {
     expect(cell(null, "money")).toBe("");
     expect(cell(0, "money")).toBe("$0.00");
+  });
+});
+
+describe("typed amounts and days", () => {
+  it("reads an amount however it is written", () => {
+    expect(["$1,234.50", " 85 ", "-20", ".5"].map(amountFrom)).toEqual([1234.5, 85, -20, 0.5]);
+    expect(["", "abc", "1.2.3", "$"].map(amountFrom)).toEqual([null, null, null, null]);
+  });
+  it("writes a day as it is on this calendar", () => {
+    expect(isoDay(new Date(2027, 0, 5, 23, 30))).toBe("2027-01-05");
   });
 });
 

@@ -1,25 +1,30 @@
 <p align="center"><img src="assets/logo.svg" alt="Marmalade" width="120"></p>
 
-# Marmalade
-**Your money, smarter.**
+<h1 align="center">Marmalade</h1>
 
-An AI chat app with a finance harness, for personal finance and investment research. It runs on your own computer, with a local model or an online one you choose, and keeps your financial data encrypted on your machine.
+<p align="center"><b>Your money, smarter.</b></p>
+
+An AI chat app built for finance, from everyday budgeting to investment research. It runs on your own computer, with a local model or an online one you choose, and keeps your financial data encrypted on your machine.
 
 > **Status: early development.** Chat, finance mode, SimpleFIN and the Money and Portfolio pages work. See [what's built and what isn't](#status).
 
 ## What it does
 
 - **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or at any online service with an OpenAI-style address. It works out how each model likes to be asked, so none of them needs special settings.
-- **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, bills and every transaction.
-- **Follows your investments.** Holdings, gains, how concentrated you are, and how it all moved against the market. You can type in holdings your brokerage doesn't share.
+- **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, recurring payments and every transaction. When a lender won't connect or a payment is missing, add it by hand.
+- **Follows your investments.** Holdings, gains, how concentrated you are, and your own return against the market. Prices are only fetched again when [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) says the market has been open. You can type in holdings your brokerage doesn't share.
 - **Answers from your data.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
 - **Checks its figures.** Amounts in an answer that can't be traced to something the model looked up are pointed out.
 
 What Marmalade promises about your data is on one page: [Privacy principles](docs/privacy.md). How the pieces fit is in [Architecture](docs/architecture.md).
 
-## Run it
+## Install
 
-You need [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) and [pnpm](https://pnpm.io/). It has been developed on Debian Linux.
+The recommended way will be the ready-made app: an `.exe` for Windows and an `.AppImage` for Linux. They aren't out yet, so for now you build it from source.
+
+### Build from source
+
+You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) and [pnpm](https://pnpm.io/). It has been developed and tested on Debian Linux.
 
 ```bash
 git clone https://github.com/ncxr1/marmalade.git
@@ -30,6 +35,8 @@ cd marmalade
 Then open <http://127.0.0.1:8000>. Ctrl+C stops it.
 
 On Linux you can have it as a desktop app instead: `./app install` adds Marmalade to your app menu and desktop. It opens in its own window and stops when you close it. The window needs Chrome, Chromium, Brave or Edge.
+
+## Use it
 
 For an online model, open Settings, Model, and choose Somewhere else. Fill in the address of the service, paste your key and pick a model. Each address keeps its own key and model, so you can switch between them.
 
@@ -57,9 +64,10 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Online models, with your own key | Built |
 | Encrypted database, key in the system keyring | Built |
 | SimpleFIN | Built |
-| Money page: spending, budgets, bills, transactions | Built |
+| Money page: spending, budgets, recurring payments, transactions | Built |
 | Portfolio page: holdings, gains, performance | Built |
 | Finance mode: tools, tables, charts, figure checks | Built |
+| Ready-made `.exe` and `.AppImage` | Planned |
 | Downloading engines and models from inside the app | Planned |
 | File import (OFX, QFX, CSV) | Planned |
 | Saving charts to a page | Planned |

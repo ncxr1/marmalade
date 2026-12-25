@@ -7,6 +7,14 @@ import { MISSING, download, longDate, monthName, toCsv } from "./format";
 import { useMoney } from "./privacy";
 import { IconButton, SearchBox, Select } from "./ui";
 
+const RECENT: readonly (readonly [string, string])[] = [
+  ["30d", "Last 30 days"],
+  ["60d", "Last 60 days"],
+  ["90d", "Last 90 days"],
+  ["180d", "Last 6 months"],
+  ["365d", "Last 12 months"],
+];
+
 interface Offer {
   transaction: Transaction;
   category: string;
@@ -73,8 +81,9 @@ export function Transactions({
 
   const categories = data.categories.map((name) => [name, name] as const);
   const months = [...data.months].reverse().map(({ month }) => [month, monthName(month)] as const);
+  const periods = [["", "All time"] as const, ...RECENT, ...months];
   const accounts = data.accounts.filter((a) => !a.hidden).map((a) => [a.id, a.name] as const);
-  const filtered = filter.search || filter.category || filter.month || filter.account !== undefined;
+  const filtered = filter.search || filter.category || filter.period || filter.account !== undefined;
   return (
     <div className="transactions">
       <div className="filters">
@@ -86,10 +95,10 @@ export function Transactions({
           onChange={(category) => onFilter({ ...filter, category })}
         />
         <Select
-          label="Month"
-          value={filter.month}
-          options={[["", "All months"], ...months]}
-          onChange={(month) => onFilter({ ...filter, month })}
+          label="Dates"
+          value={filter.period}
+          options={periods}
+          onChange={(period) => onFilter({ ...filter, period })}
         />
         <Select
           label="Account"
@@ -146,7 +155,7 @@ export function Transactions({
                   />
                 </td>
                 <td className="account">{t.account}</td>
-                <td className={`number ${t.amount > 0 ? "in" : ""}`}>
+                <td className={`number ${t.amount > 0 ? "in" : t.amount < 0 ? "out" : ""}`}>
                   {t.amount > 0 ? "+" : ""}
                   {money(t.amount)}
                 </td>

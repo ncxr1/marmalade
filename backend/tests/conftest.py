@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from marmalade import chat, engine, hardware, settings
 from marmalade.main import app
-from marmalade.money import market
+from marmalade.money import hours, market
 from marmalade.wire import Delta, EngineError, Request
 
 Script = Callable[[list[list[Delta]]], list[Request]]
@@ -31,6 +31,9 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(engine, "_lengths", {})
     monkeypatch.setattr(hardware, "memory", memory)
     monkeypatch.setattr(market, "_library", offline)
+    monkeypatch.setattr(market, "_nothing", {})
+    monkeypatch.setattr(hours, "_call", lambda *_: None)  # as if Time Regulator can't be reached
+    monkeypatch.setattr(hours, "_answers", {})
     return tmp_path
 
 

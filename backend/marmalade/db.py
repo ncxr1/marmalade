@@ -126,6 +126,26 @@ MIGRATIONS = [
         fetched_at TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE bills (
+        merchant TEXT PRIMARY KEY,
+        wanted INTEGER NOT NULL,
+        cadence TEXT,
+        amount REAL,
+        due TEXT
+    );
+    """,
+    """
+    ALTER TABLE quotes ADD COLUMN zone TEXT NOT NULL DEFAULT '';
+    CREATE TABLE held (
+        date TEXT NOT NULL,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        symbol TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        value REAL NOT NULL,
+        PRIMARY KEY (date, account_id, symbol, kind)
+    );
+    """,
 ]
 
 _opening = threading.Lock()

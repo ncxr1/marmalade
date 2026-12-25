@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import type { Conversation, Place } from "./api";
 import { Chat } from "./Chat";
+import { ModelMenu } from "./ModelMenu";
 import { IconButton } from "./ui";
 
 /** The assistant beside a page. It keeps that page's latest conversation. */
@@ -31,7 +32,7 @@ export function Assistant({
   return (
     <aside className="side-chat" aria-label="Assistant">
       <header>
-        <h2>Assistant</h2>
+        <ModelMenu />
         {id && (
           <>
             <IconButton icon="edit" label="New conversation" onClick={() => setChosen(null)} />

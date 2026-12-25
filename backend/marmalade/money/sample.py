@@ -126,6 +126,8 @@ def load(conn: sqlite3.Connection) -> None:
     accounts.save(conn, connection_id, build(today), today)
     accounts.mark_transfers(conn)
     with conn:
+        # As if the sample holdings had been watched for a year, so there is a chart to see.
+        accounts.remember_holdings(conn, month_start(today, 12))
         conn.execute(
             "UPDATE connections SET last_sync = ? WHERE id = ?",
             (accounts.now().isoformat(timespec="seconds"), connection_id),
