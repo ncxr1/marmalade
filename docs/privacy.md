@@ -4,7 +4,7 @@ Marmalade handles bank balances, transactions and investments. These are the rul
 
 ## The principles
 
-1. **Local first.** The app, the model and your data all run on your computer. No account, no sign-up, no server of ours.
+1. **Local first.** The app and your data are on your computer, and so is the model unless you choose an online one. No account, no sign-up, no server of ours.
 2. **Your financial data is encrypted on disk.** The database is encrypted with SQLCipher (AES-256). The key is kept in your operating system's keyring, so the app opens without a password. Where it makes sense, other stored data is encrypted too.
 3. **No telemetry.** Marmalade doesn't send usage data, crash reports or analytics anywhere.
 4. **Nothing leaves your machine unless you turn it on.** The app only makes network requests that you set up or trigger yourself. These are listed below.
@@ -17,7 +17,7 @@ All of these are off until you use them.
 
 - Syncing accounts from SimpleFIN, once you paste in your own token. After that it syncs once a day while Marmalade is open, and you can turn that off. Those requests go to SimpleFIN, so they are covered by its privacy policy, not ours.
 - Fetching prices, price history and company figures from Yahoo Finance, if you turn on live market data. It is sent ticker symbols and nothing else: no amounts, no number of shares.
-- Sending chats to an engine on another computer, if you give Marmalade such an address. Settings warns you when an address isn't this computer.
+- Sending your messages, and what is looked up to answer them, to an online model, if you connect one. They are covered by that service's privacy policy, not ours.
 
 ## What this does and doesn't protect against
 
@@ -27,7 +27,7 @@ Encrypting the database with a key in your keyring protects your data if someone
 
 The database is `~/.local/share/marmalade/marmalade.db`. It holds your chats, accounts and transactions, and it is encrypted. A database from an older version is encrypted the first time a newer Marmalade opens it.
 
-The database key and your SimpleFIN access key are in the system keyring. If the key is lost the database can't be opened, by you or by us. Settings such as the theme and the chosen model, along with any instructions you write for the assistant, are in a plain file next to it, readable only by your user.
+The database key, your SimpleFIN access key and the key for an online model are in the system keyring. A model key is only sent to the address it was saved for. If the database key is lost, the database can't be opened, by you or by us. Settings such as the theme and the chosen model, along with any instructions you write for the assistant, are in a plain file next to it, readable only by your user.
 
 ## Found a problem?
 

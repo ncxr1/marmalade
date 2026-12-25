@@ -5,7 +5,7 @@ Marmalade is one local app made of four parts. Nothing in it needs the internet 
 ```mermaid
 flowchart LR
     UI["Frontend<br/>React in your browser"] -->|"HTTP + streaming (SSE)"| API["Backend<br/>Python, FastAPI"]
-    API -->|"OpenAI-compatible API"| ENG["Engine<br/>llama.cpp or Strata"]
+    API -->|"OpenAI-compatible API"| ENG["Engine<br/>llama.cpp, Strata or online"]
     API --> DB[("Encrypted database<br/>SQLite + SQLCipher")]
     API --> TOOLS["Finance tools<br/>read-only SQL, charts, calculator"]
     TOOLS --> DB
@@ -13,7 +13,7 @@ flowchart LR
     API -.->|"if turned on"| YF["Yahoo Finance"]
 ```
 
-Everything runs on your machine, and the backend listens on `127.0.0.1` only.
+Unless you choose an online model, everything runs on your machine. The backend listens on `127.0.0.1` only.
 
 ## The pieces
 
@@ -21,7 +21,7 @@ Everything runs on your machine, and the backend listens on `127.0.0.1` only.
 
 **Backend.** A Python FastAPI app, managed with uv. It owns everything that matters: it starts and stops the engine, runs the tool loop, reads and writes the database, and streams replies to the frontend. In the built app it also serves the frontend files, so Marmalade is a single local process.
 
-**Engine.** The program that runs the model. Marmalade starts and stops llama.cpp (`llama-server`) itself. It reads the model file and the free memory to decide how much goes on the graphics card and how long a conversation can be. Strata, or anything else with an OpenAI-compatible API, works too when you start it yourself and give its address. Only one engine runs at a time, because a 6 GB graphics card can't hold two.
+**Engine.** The program that runs the model. Marmalade starts and stops llama.cpp (`llama-server`) itself. It reads the model file and the free memory to decide how much goes on the graphics card and how long a conversation can be. Strata, or anything else with an OpenAI-compatible API, works too when you start it yourself and give its address. So does an online service, with a key and a choice of its models. Only one engine runs at a time, because a 6 GB graphics card can't hold two.
 
 **Database.** SQLite, encrypted with SQLCipher. It holds accounts, transactions, holdings and chat history. The encryption key lives in your operating system's keyring, so the app opens without a password.
 
