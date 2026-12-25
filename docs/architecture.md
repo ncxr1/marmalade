@@ -23,6 +23,8 @@ Unless you choose an online model, everything runs on your machine. The backend 
 
 **Engine.** The program that runs the model. Marmalade starts and stops llama.cpp (`llama-server`) itself. It reads the model file and the free memory to decide how much goes on the graphics card and how long a conversation can be. Strata, or anything else with an OpenAI-compatible API, works too when you start it yourself and give its address. So does an online service, with a key and a choice of its models. Only one engine runs at a time, because a 6 GB graphics card can't hold two.
 
+**Any model.** Models and services differ in which options they accept, how they show their thoughts and how they ask for a tool. `wire.py` is the one place that deals with this, and it holds no list of model names. It asks in the fullest way first. If a service turns that down, it reads why, asks again without the part that was refused, and remembers it while Marmalade is open. A model that can't call tools gets them described as text and writes its calls out. A model that turns out to follow a shorter conversation than it said gets the oldest messages left out.
+
 **Database.** SQLite, encrypted with SQLCipher. It holds accounts, transactions, holdings and chat history. The encryption key lives in your operating system's keyring, so the app opens without a password.
 
 ## How a question is answered

@@ -8,7 +8,7 @@ An AI chat app with a finance harness, for personal finance and investment resea
 
 ## What it does
 
-- **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or an online one such as [Digby](https://cql.ca/digby-dart-1).
+- **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or at any online service with an OpenAI-style address. It works out how each model likes to be asked, so none of them needs special settings.
 - **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, bills and every transaction.
 - **Follows your investments.** Holdings, gains, how concentrated you are, and how it all moved against the S&P 500. You can type in holdings your brokerage doesn't share.
 - **Answers from your data, not from guesses.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
@@ -28,9 +28,9 @@ cd marmalade
 
 Then open <http://127.0.0.1:8000>. Ctrl+C stops it.
 
-For an online model, open Settings, Model, choose Another engine, then its address, and paste your key.
+For an online model, open Settings, Model, and choose Somewhere else. Fill in the address of the service, paste your key and pick a model. Each address keeps its own key and model, so you can switch between them.
 
-To run a model on your own computer you need two things in `~/.local/share/marmalade`: a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) unpacked in `engines/llama.cpp/`, and a GGUF model in `models/`. Choose the model at the top of the chat and it loads with your first message. For Finance mode, pick a model that can use tools; the menu says which ones can.
+To run a model on your own computer you need two things in `~/.local/share/marmalade`: a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) unpacked in `engines/llama.cpp/`, and a GGUF model in `models/`. Choose the model at the top of the chat and it loads with your first message. For Finance mode, pick a model that can use tools. Others are told to write their lookups out as text, which is less reliable; the menu says which ones those are.
 
 To look around without connecting a bank, open Money and choose the sample data.
 
