@@ -185,6 +185,14 @@ async def remove_key() -> Everything:
     return await read_settings()
 
 
+@router.post("/engine/models/open", status_code=204)
+def open_models() -> None:
+    try:
+        engines.open_models_dir()
+    except engines.EngineBusy as error:
+        raise HTTPException(409, str(error)) from error
+
+
 class StartRequest(BaseModel):
     model_file: str | None = None
 

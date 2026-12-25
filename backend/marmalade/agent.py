@@ -18,6 +18,12 @@ from marmalade.wire import THOUGHT_FIELDS, Delta, Request, Target, TooLong
 
 CHARS_PER_TOKEN = 3.2  # on the low side, because figures take more tokens than words
 ANSWER_NOW = "Answer my question now, using only the results above."
+LOOK_IT_UP = (
+    "This is an automatic check, not a message from me. Your answer gave amounts that nothing "
+    "was looked up for: {}. Get anything about my money from a tool, never from memory, then "
+    "answer my last question. Don't mention this check or apologize. If an amount isn't from my "
+    "accounts, say where it comes from."
+)
 SHORTEST = 2048  # tokens; a model that follows less than this can't hold a conversation
 
 
@@ -186,6 +192,20 @@ def _label(call: Call, tools: dict[str, Tool]) -> str:
         return tool.label({})
 
 
+def _untraced(turn: Turn) -> list[str]:
+    """The figures in the answer that nothing looked up or written by the user accounts for."""
+    sources = [str(s["result"]) for s in turn.steps if s["ok"]]
+    sources += [str(m["content"]) for m in turn.history if m["role"] != "assistant"]
+    return figures.unmatched(turn.content, sources, turn.said)
+
+
+def _made_up(turn: Turn) -> list[str]:
+    """Amounts of money in an answer for which nothing at all was looked up."""
+    if any(s["ok"] for s in turn.steps):
+        return []
+    return [text for text in _untraced(turn) if set(text) & set("$€£")]
+
+
 def _aside(turn: Turn) -> Event:
     """Move what was said so far to the thoughts."""
     said, turn.content = turn.content.strip(), ""
@@ -201,7 +221,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
 
     messages: list[Json] = [{"role": "system", "content": turn.system}, *turn.history]
     seen: set[str] = set()
-    told_trimmed = asked_again = shortened = False
+    told_trimmed = asked_again = sent_back = shortened = False
     failures = round_number = 0
     while True:
         may_call = bool(schemas) and round_number < turn.rounds and failures < 3
@@ -285,18 +305,21 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             round_number = turn.rounds
             messages.append({"role": "user", "content": ANSWER_NOW})
             continue
+        if may_call and not sent_back and (guessed := _made_up(turn)):
+            sent_back = True
+            answer: Json = {"role": "assistant", "content": turn.content.strip()}
+            if source:
+                answer[source] = thoughts
+            messages += [answer, {"role": "user", "content": LOOK_IT_UP.format(", ".join(guessed))}]
+            yield _aside(turn)
+            continue
         if cut_off:
             yield Event("cut_off", {})
         break
     if turn.tools and turn.content.strip():
         checked = figures.count(turn.content)
         if checked:
-            sources = [str(s["result"]) for s in turn.steps if s["ok"]]
-            sources += [str(m["content"]) for m in turn.history if m["role"] != "assistant"]
-            turn.checked = {
-                "checked": checked,
-                "missing": figures.unmatched(turn.content, sources, turn.said),
-            }
+            turn.checked = {"checked": checked, "missing": _untraced(turn)}
             yield Event("figures", turn.checked)
 
 

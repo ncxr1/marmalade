@@ -475,6 +475,12 @@ def _portfolio(_args: Json, setup: Setup) -> Result:
             f"days {_percent(past.benchmark_change)}. There is no record of what was held "
             f"before {past.since}."
         )
+        risk = [f"worst drop {_percent(past.worst_drop)}"]
+        if past.volatility is not None:
+            risk.append(f"yearly volatility {_percent(past.volatility)}")
+        if past.beta is not None:
+            risk.append(f"beta {past.beta:.2f}")
+        lines.append(f"Risk over those {past.days} trading days: " + ", ".join(risk))
     elif past:
         lines.append(f"Performance has only been recorded since {past.since}, too short to show.")
     lines.append("symbol | name | shares | price | value | weight | cost | gain | gain %")

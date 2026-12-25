@@ -14,7 +14,7 @@ An AI chat app built for finance, from everyday budgeting to investment research
 - **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, recurring payments and every transaction. When a lender won't connect or a payment is missing, add it by hand.
 - **Follows your investments.** Holdings, gains, how concentrated you are, and your own return against the market. Prices are only fetched again when [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) says the market has been open. You can type in holdings your brokerage doesn't share.
 - **Answers from your data.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
-- **Checks its figures.** Amounts in an answer that can't be traced to something the model looked up are pointed out.
+- **Checks its figures.** An answer that quotes amounts without looking anything up is sent back to look them up. Whatever still can't be traced is pointed out.
 
 What Marmalade promises about your data is on one page: [Privacy principles](docs/privacy.md). How the pieces fit is in [Architecture](docs/architecture.md).
 

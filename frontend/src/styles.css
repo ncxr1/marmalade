@@ -426,7 +426,7 @@ input[type="password"]:focus,
 }
 
 .switch[aria-checked="true"] {
-  background: #0f7ad6;
+  background: #e5610b; /* the orange in the logo */
 }
 
 .switch[aria-checked="true"] i {

@@ -95,7 +95,7 @@ export function ModelMenu() {
           )}
           {offers.length > MANY && <hr />}
           {managed && all && !all.models.length && (
-            <p className="menu-note">Put a GGUF model file in {all.models_dir} and it shows up here.</p>
+            <p className="menu-note">No model on this computer yet.</p>
           )}
           {all && (
             <label className="menu-item">

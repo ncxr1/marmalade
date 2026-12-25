@@ -61,6 +61,12 @@ function useSettingsStore(open: (section: Section) => void): SettingsStore {
   );
 
   useEffect(() => void refresh(), [refresh]);
+  // Coming back to the window, say from adding a model file, shows what changed.
+  useEffect(() => {
+    const back = () => void refresh();
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [refresh]);
   // Keep an eye on the engine while someone is looking, closer while a model loads.
   const loading = engine?.state === "loading";
   useEffect(() => {

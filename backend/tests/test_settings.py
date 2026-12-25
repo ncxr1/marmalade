@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import settings
+from marmalade import engines, settings
 from marmalade.gguf import ModelFacts, facts_from, model_facts
 from marmalade.hardware import Memory
 from marmalade.plan import MIB, Model, Situation, abilities, notes, plan_engine
@@ -152,3 +152,13 @@ def test_a_model_that_cannot_fit_says_so_where_it_is_chosen() -> None:
     huge = Model("huge.gguf", "huge", 60_000 * MIB, FACTS)
     situation = Situation(model=huge, engine=plan_engine(huge, Settings(), LAPTOP))
     assert "model_file" in [n.setting for n in notes(Settings(), situation) if n.kind == "warning"]
+
+
+def test_the_models_folder_can_be_opened(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[list[str]] = []
+    monkeypatch.setattr(engines.subprocess, "Popen", lambda args, **_: opened.append(args))
+    monkeypatch.setattr(engines.sys, "platform", "linux")
+    assert client.post("/api/engine/models/open").status_code == 204
+    assert opened == [["xdg-open", str(engines.models_dir())]] and engines.models_dir().is_dir()

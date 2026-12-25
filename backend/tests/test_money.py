@@ -3,6 +3,8 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import date, datetime, timedelta
+from itertools import pairwise
+from statistics import stdev
 from typing import Any
 
 import pytest
@@ -378,6 +380,29 @@ def test_performance_is_that_of_what_was_held_each_day(
     assert found.change == pytest.approx(1.1 * 1.1 * 1.5 - 1)
     assert found.benchmark_change == pytest.approx(0.03)
     assert [p.date for p in found.portfolio] == days and found.portfolio[0].value == 0
+
+
+def test_risk_comes_from_the_record_once_it_is_long_enough(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("i", "Brokerage", 3000, holdings=HELD[:1]))
+    spy = [100.0]
+    for n in range(20):
+        spy.append(spy[-1] * (0.98 if n % 4 == 3 else 1.01))
+    swings = [2 * (after / before - 1) for before, after in pairwise(spy)]
+    vti = [100.0]  # moves twice as far as the market each day
+    for swing in swings:
+        vti.append(vti[-1] * (1 + swing))
+    days = prices(monkeypatch, VTI=vti, SPY=spy)
+    with conn:
+        conn.execute("UPDATE held SET date = ?", (days[0],))
+    found = portfolio.performance(conn, None)
+    assert found is not None and found.days == 20
+    assert found.beta == pytest.approx(2)
+    assert found.volatility == pytest.approx(stdev(swings) * 252**0.5)
+    assert found.worst_drop == pytest.approx(0.96 - 1)
+    short = portfolio.performance(conn, 5)
+    assert short is not None and (short.volatility, short.beta) == (None, None)
 
 
 def test_performance_starts_with_the_first_record(

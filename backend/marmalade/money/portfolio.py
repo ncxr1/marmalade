@@ -5,6 +5,8 @@ import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
+from itertools import accumulate, pairwise
+from statistics import covariance, stdev, variance
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -262,6 +264,17 @@ class Performance(BaseModel):
     change: float
     benchmark_change: float
     covered: float  # share of the latest holdings that has price history
+    days: int  # trading days with a return
+    volatility: float | None  # a year's worth of daily swings; None until there are enough days
+    beta: float | None  # against the S&P 500; None until there are enough days
+    worst_drop: float  # the largest fall from a high point, as a negative share
+
+
+RISK_DAYS = 15  # three weeks: swings measured over fewer days are mostly chance
+
+
+def _returns(values: list[float]) -> list[float]:
+    return [after / before - 1 for before, after in pairwise(values)]
 
 
 def _records(conn: sqlite3.Connection) -> dict[str, list[tuple[str | None, float]]]:
@@ -335,6 +348,10 @@ def performance(conn: sqlite3.Connection, days: int | None) -> Performance | Non
     total = sum(value for _, value in latest)
     priced = sum(v for symbol, v in latest if symbol == "" or (symbol and symbol in series))
 
+    own, market_returns = _returns(index), _returns(others)
+    enough = len(own) >= RISK_DAYS
+    spread = variance(market_returns) if enough else 0
+
     def percent(values: list[float]) -> list[Point]:
         return [
             Point(date=day, value=round((value / values[0] - 1) * 100, 3))
@@ -348,6 +365,10 @@ def performance(conn: sqlite3.Connection, days: int | None) -> Performance | Non
         change=index[-1] - 1,
         benchmark_change=others[-1] / others[0] - 1,
         covered=priced / total if total else 0,
+        days=len(own),
+        volatility=stdev(own) * 252**0.5 if enough else None,
+        beta=covariance(own, market_returns) / spread if spread > 0 else None,
+        worst_drop=min(v / peak - 1 for v, peak in zip(index, accumulate(index, max), strict=True)),
     )
 
 

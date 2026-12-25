@@ -230,6 +230,32 @@ def test_figures_that_were_not_looked_up_are_named(
     assert dict(events)["figures"]["missing"] == ["73%", "$950"]
 
 
+def test_amounts_given_without_looking_are_sent_back(
+    client: TestClient, script: Script, money: None
+) -> None:
+    seen = script(
+        [
+            [Delta(content="You spent $1,150.39 on food.")],
+            call("get_spending", months=2),
+            [Delta(content="Here it is.")],
+        ]
+    )
+    events, messages = ask(client, "What did I spend on food last month?")
+    assert [name for name, _ in events] == ["delta", "aside", "step", "step", "delta", "done"]
+    _, _, guessed, nudge = seen[1].messages[:4]
+    assert guessed == {"role": "assistant", "content": "You spent $1,150.39 on food."}
+    assert nudge["role"] == "user" and "$1,150.39" in nudge["content"]
+    assert messages[1]["content"] == "Here it is." and messages[1]["steps"][0]["ok"]
+
+
+def test_amounts_the_user_gave_are_not_sent_back(
+    client: TestClient, script: Script, money: None
+) -> None:
+    seen = script([[Delta(content="Yes, $500 a month is $6,000 a year.")]])
+    ask(client, "Is $500 a month a lot?")
+    assert len(seen) == 1
+
+
 def test_plain_chat_gets_no_tools_and_no_figure_check(
     client: TestClient, script: Script, money: None
 ) -> None:
@@ -365,6 +391,7 @@ def test_a_doubted_figure_stays_doubted_when_repeated(
             call("calculate", expression="1200 * 1.5"),
             [Delta(content="That is $1,800.00, and you had $950.")],
             [Delta(content="As I said, $1,800.00, and you had $950.")],
+            [Delta(content="As I said, $1,800.00, and you had $950.")],  # sent back, no change
         ]
     )
     chat = client.post("/api/conversations", json={"mode": "finance"}).json()["id"]

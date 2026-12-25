@@ -256,6 +256,7 @@ export const changeSettings = (patch: Partial<Settings>) =>
 export const getEngine = () => request<Engine>("/api/engine");
 export const startEngine = () => request<unknown>("/api/engine/start", "POST", {});
 export const stopEngine = () => request<unknown>("/api/engine/stop", "POST");
+export const openModelsFolder = () => request<unknown>("/api/engine/models/open", "POST");
 export const saveEngineKey = (key: string) => request<Everything>("/api/engine/key", "PUT", { key });
 export const removeEngineKey = () => request<Everything>("/api/engine/key", "DELETE");
 
@@ -477,6 +478,10 @@ export interface PortfolioPerformance {
   covered: number;
   change: number;
   benchmark_change: number;
+  days: number;
+  volatility: number | null;
+  beta: number | null;
+  worst_drop: number;
 }
 
 export type Period = "1m" | "3m" | "6m" | "1y" | "5y" | "all";

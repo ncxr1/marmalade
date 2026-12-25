@@ -100,11 +100,31 @@ function Performance({ stamp }: { stamp: string }) {
               <dt>S&amp;P 500</dt>
               <dd className={tone(performance.benchmark_change)}>{percent(performance.benchmark_change, 1, true)}</dd>
             </div>
+            {performance.volatility !== null && (
+              <div data-tip="How much the value swings in a year. The S&P 500 is usually around 15%.">
+                <dt>Volatility</dt>
+                <dd>{percent(performance.volatility)}</dd>
+              </div>
+            )}
+            {performance.beta !== null && (
+              <div data-tip="How strongly it moves with the S&P 500. 1 is the same, above 1 is more.">
+                <dt>Beta</dt>
+                <dd>{performance.beta.toFixed(2)}</dd>
+              </div>
+            )}
+            <div data-tip="The largest fall from a high point in this period.">
+              <dt>Worst drop</dt>
+              <dd className={tone(performance.worst_drop)}>{percent(performance.worst_drop)}</dd>
+            </div>
           </dl>
           <p className="dim">
             What you really held each day since {longDate(performance.since)}, dividends included. Money you add or
             take out doesn't count as a gain or a loss. There is no record from before that day.
             {performance.covered < 0.995 && ` Covers ${percent(performance.covered, 0)} of your holdings.`}
+            {performance.volatility === null &&
+              ` Volatility and beta appear after three weeks of trading days; there ${
+                performance.days === 1 ? "is 1" : `are ${performance.days}`
+              } so far.`}
           </p>
         </div>
       )}

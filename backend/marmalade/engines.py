@@ -10,6 +10,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -68,6 +69,20 @@ def stop_if_idle(minutes: int) -> bool:
 
 def models_dir() -> Path:
     return data_dir() / "models"
+
+
+def open_models_dir() -> None:
+    """Show the models folder in the computer's own file manager."""
+    folder = models_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        if sys.platform == "win32":
+            os.startfile(folder)
+        else:
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.Popen([opener, str(folder)], start_new_session=True)
+    except OSError as error:
+        raise EngineBusy(f"Couldn't open it. The folder is {folder}.") from error
 
 
 def list_models() -> list[Model]:

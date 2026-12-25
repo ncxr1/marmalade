@@ -2,7 +2,14 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
-import { disconnectBank, removeEngineKey, saveEngineKey, startEngine, stopEngine } from "./api";
+import {
+  disconnectBank,
+  removeEngineKey,
+  saveEngineKey,
+  startEngine,
+  stopEngine,
+  openModelsFolder,
+} from "./api";
 import type { Connection, Everything, Settings } from "./api";
 import { ago, gigabytes, tokens } from "./format";
 import { Icon } from "./icons";
@@ -357,6 +364,7 @@ function Elsewhere({ all, change }: PartProps) {
 
 function ModelPart({ all, change }: PartProps) {
   const { settings, models, plan, memory } = all;
+  const [problem, setProblem] = useState<string | null>(null);
   const own = settings.engine_source === "managed";
   const limit = models.find((m) => m.file === all.model_file)?.context ?? Infinity;
   const lengths = [...new Set([...LENGTHS.filter((n) => n <= limit), ...(settings.context ? [settings.context] : [])])].sort(
@@ -387,15 +395,27 @@ function ModelPart({ all, change }: PartProps) {
             title="Model"
             setting="model_file"
             text={
-              models.length ? (
-                (plan?.summary ?? "Choose one of your models.")
-              ) : (
-                <>
-                  Put a GGUF model file in <code>{all.models_dir}</code> and it shows up here.
-                </>
-              )
+              <>
+                {models.length
+                  ? (plan?.summary ?? "Choose one of your models.")
+                  : "None on this computer yet. Add a model file (.gguf), or choose Somewhere else above to use an online service."}
+                {problem && <span className="problem">{problem}</span>}
+              </>
             }
           >
+            {!models.length && (
+              <button
+                type="button"
+                className="button"
+                onClick={() =>
+                  void openModelsFolder()
+                    .then(() => setProblem(null))
+                    .catch((error: Error) => setProblem(error.message))
+                }
+              >
+                Open folder
+              </button>
+            )}
             {models.length > 0 && (
               <Select
                 label="Model"
