@@ -68,6 +68,14 @@ def nper(rate: float, payment: float, present: float) -> float:
     return -math.log(1 - present * rate / payment) / math.log(1 + rate)
 
 
+def interest(rate: float, payment: float, present: float) -> float:
+    """All the interest paid until `present` is paid off. The last payment is only what is left."""
+    whole = math.floor(nper(rate, payment, present) + 1e-9)
+    grown = (1 + rate) ** whole
+    left = present * grown - payment * ((grown - 1) / rate if rate else whole)
+    return payment * whole + left * (1 + rate) - present
+
+
 def npv(rate: float, flows: list[float]) -> float:
     """Value today of flows at periods 0, 1, 2 and so on."""
     return math.fsum(flow / (1 + rate) ** n for n, flow in enumerate(flows))
@@ -115,6 +123,7 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "fv": fv,
     "pv": pv,
     "nper": nper,
+    "interest": interest,
     "npv": npv,
     "irr": irr,
     "cagr": cagr,

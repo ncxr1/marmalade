@@ -3,6 +3,7 @@
 
 import json
 from contextlib import closing
+from datetime import date
 from typing import Any
 
 import pytest
@@ -13,7 +14,7 @@ from marmalade.agent import find_tool, fit, tokens, written_calls
 from marmalade.calc import CalcError, calculate
 from marmalade.db import connect
 from marmalade.engine import Delta, ToolPart
-from marmalade.money import sample
+from marmalade.money import insights, sample
 from marmalade.plan import Abilities
 from tests.conftest import Script
 from tests.test_chat import read_events
@@ -307,6 +308,8 @@ def test_tool_names_are_repaired() -> None:
         ("pmt(0.06/12, 360, 400000)", 2398.2021),
         ("fv(0.07/12, 360, 500)", 609985.4982),
         ("nper(0.2/12, 200, 5000)", 32.60855),
+        ("interest(0.055/12, 400, 14555)", 1404.70),
+        ("interest(0, 400, 1000)", 0),
         ("irr([-100, 60, 60])", 0.1306624),
         ("cagr(100, 200, 10)", 0.0717735),
         ("sum([1, 2], 3)", 6),
@@ -333,3 +336,90 @@ def test_figures_match_through_rounding_and_format() -> None:
     assert figures.unmatched("On Dec 24, 2026 you had 3 accounts:\n1. One", sources) == []
     assert figures.unmatched("You have $76,642.93", sources) == ["$76,642.93"]
     assert figures.unmatched("It is $500", ["nothing"]) == ["$500"]
+    assert figures.unmatched("Usually $550-$720", ["550.87", "718.58"]) == []
+
+
+def test_figures_are_read_whole_before_a_slash() -> None:
+    assert [f.text for f in figures.find("$2.50/month, $1,350/mo")] == ["$2.50", "$1,350"]
+    assert figures.unmatched("It costs $68.98/month", ["68.98"]) == []
+    assert figures.unmatched("It costs $68.98/month", ["68.10"]) == ["$68.98"]
+
+
+def test_figures_one_step_from_a_looked_up_one_are_worked_out_again() -> None:
+    sources = ["7276.42 3729.75 | 3515.07 | 1650.00", "39.00 17.99 11.99", "145409.3562 500 6%"]
+    row = "| Jul | $7,276.42 | $3,729.75 | {} | {} |"
+    assert figures.unmatched(row.format("$3,546.67", "48.7%"), sources) == []
+    assert figures.unmatched(row.format("$3,456.67", "47.8%"), sources) == ["$3,456.67", "47.8%"]
+    rent = "You spent $3,515.07.\n\nRent was $1,650.00.\n\nThat is {} of it."
+    assert figures.unmatched(rent.format("47%"), sources) == []
+    assert figures.unmatched(rent.format("57%"), sources) == ["57%"]
+    bills = "Gym $39.00, films $17.99, music $11.99.\nTogether {}."
+    assert figures.unmatched(bills.format("$68.98"), sources) == []
+    assert figures.unmatched(bills.format("$86.98"), sources) == ["$86.98"]
+    grown = "$500 for 180 months becomes $145,409. You put in $90,000, so {} is growth."
+    assert figures.unmatched(grown.format("$55,409"), sources) == []
+    assert figures.unmatched(grown.format("$65,409"), sources) == ["$65,409"]
+
+
+def test_a_sum_that_could_be_luck_does_not_count() -> None:
+    few, many = "$31.10 and $12.67", "$" + " and $".join(f"{n}.27" for n in range(3, 90, 4))
+    assert figures.unmatched(f"{few}, so $44", [few]) == []
+    assert figures.unmatched(f"{many}, so $44", [many]) == ["$44"]
+
+
+def test_a_doubted_figure_stays_doubted_when_repeated(
+    client: TestClient, script: Script, money: None
+) -> None:
+    script(
+        [
+            call("calculate", expression="1200 * 1.5"),
+            [Delta(content="That is $1,800.00, and you had $950.")],
+            [Delta(content="As I said, $1,800.00, and you had $950.")],
+        ]
+    )
+    chat = client.post("/api/conversations", json={"mode": "finance"}).json()["id"]
+    for question in ("What is half more?", "Say it again"):
+        client.post(f"/api/conversations/{chat}/messages", json={"content": question})
+    messages = client.get(f"/api/conversations/{chat}").json()["messages"]
+    assert [m["figures"]["missing"] for m in messages if m["role"] == "assistant"] == [["$950"]] * 2
+
+
+def test_a_month_can_be_compared_with_a_date(money: None) -> None:
+    query = "SELECT DISTINCT month FROM transactions WHERE month {} ORDER BY month"
+    months = [r[0] for r in tools.query(query.format("IS NOT NULL"))[1]]
+    start = months[-3]
+    assert [r[0] for r in tools.query(query.format(f">= '{start}-01'"))[1]] == months[-3:]
+    assert [r[0] for r in tools.query(query.format(f"= '{start}'"))[1]] == [start]
+    assert [r[0] for r in tools.query(query.format(f"< '{start}-01'"))[1]] == months[:-3]
+
+
+def test_now_in_a_query_is_the_users_own_day(money: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tools, "today", lambda: date(2026, 1, 31))
+    for now in ("'now'", "'now', 'localtime'"):
+        assert tools.query(f"SELECT date({now}), date({now}, 'start of month')")[1] == [
+            ["2026-01-31", "2026-01-01"]
+        ]
+
+
+def test_net_worth_in_a_query_is_the_one_on_the_screen(money: None) -> None:
+    with closing(connect()) as conn:
+        points = insights.net_worth_history(conn)
+    found = tools.query("SELECT date, net_worth FROM net_worth_history ORDER BY date")[1]
+    assert found == [[p.date, p.value] for p in points] and found
+
+
+def test_a_line_needs_more_than_one_point(client: TestClient, script: Script, money: None) -> None:
+    sql = "SELECT 'Dec' AS month, 5 AS amount"
+    script([call("show_chart", sql=sql, kind="line", title="Worth"), [Delta(content="Not yet.")]])
+    _, messages = ask(client)
+    step = messages[1]["steps"][0]
+    assert not step["ok"] and "only one point" in step["result"]
+
+
+def test_spending_averages_leave_out_the_unfinished_month(money: None) -> None:
+    with closing(connect()) as conn:
+        full = [m for m in insights.months(conn, 4) if not m.partial]
+    result = tools.OWN[1].run({"months": 4}, SETUP).text
+    spending = insights.money(sum(m.spending for m in full) / len(full), "USD")
+    assert f"Average of the {len(full)} full months: income" in result
+    assert f"spending {spending}, left over" in result

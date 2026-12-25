@@ -116,6 +116,11 @@ async def _prepare(conversation_id: str) -> agent.Turn:
         temperature=now.settings.temperature,
         thinking=now.abilities.thinking,
         context=context,
+        said=[
+            (m.content, (m.figures or {}).get("missing", []))
+            for m in conversation.messages
+            if m.role == "assistant"
+        ],
     )
 
 
@@ -123,7 +128,7 @@ def _save(conversation_id: str, turn: agent.Turn) -> int | None:
     with closing(connect()) as conn:
         return store.add_message(
             conn, conversation_id, "assistant", turn.content, turn.reasoning.strip(),
-            turn.steps, turn.figures,
+            turn.steps, turn.checked,
         )  # fmt: skip
 
 

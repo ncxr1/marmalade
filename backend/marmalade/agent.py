@@ -41,12 +41,13 @@ class Turn:
     temperature: float
     thinking: bool
     context: int
+    said: list[figures.Said] = field(default_factory=list[figures.Said])  # its earlier answers
 
     # Filled in while it runs, so a stopped answer can still be saved.
     content: str = ""
     reasoning: str = ""
     steps: list[Json] = field(default_factory=list[Json])
-    figures: Json | None = None
+    checked: Json | None = None
 
 
 Stream = Callable[[Request], AsyncIterator[Delta]]
@@ -274,12 +275,12 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
         checked = figures.count(turn.content)
         if checked:
             sources = [str(s["result"]) for s in turn.steps if s["ok"]]
-            sources += [str(m["content"]) for m in turn.history]
-            turn.figures = {
+            sources += [str(m["content"]) for m in turn.history if m["role"] != "assistant"]
+            turn.checked = {
                 "checked": checked,
-                "missing": figures.unmatched(turn.content, sources),
+                "missing": figures.unmatched(turn.content, sources, turn.said),
             }
-            yield Event("figures", turn.figures)
+            yield Event("figures", turn.checked)
 
 
 def _valid(raw: str) -> str:

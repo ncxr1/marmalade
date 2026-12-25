@@ -6,12 +6,13 @@ Charts are always drawn from the looked-up rows, never from numbers the model ty
 """
 
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import sqlcipher3  # pyright: ignore[reportMissingTypeStubs]
@@ -20,7 +21,7 @@ from marmalade import sandbox
 from marmalade.calc import CalcError, calculate
 from marmalade.db import DatabaseError, connect
 from marmalade.money import insights, market, portfolio
-from marmalade.money.accounts import list_accounts
+from marmalade.money.accounts import list_accounts, today
 from marmalade.money.categories import CATEGORIES
 from marmalade.money.insights import NOT_SPENDING_SQL, cents, money
 from marmalade.money.worth import current_accounts, live_prices
@@ -85,8 +86,8 @@ CREATE TEMP VIEW accounts AS
         balance_date
     FROM main.accounts WHERE hidden = 0;
 CREATE TEMP VIEW transactions AS
-    SELECT t.date, substr(t.date, 1, 7) AS month, a.name AS account, t.merchant, t.description,
-        t.category, t.amount,
+    SELECT t.date, substr(t.date, 1, 7) COLLATE month AS month, a.name AS account,
+        t.merchant, t.description, t.category, t.amount,
         CASE WHEN a.kind != 'investment' AND t.category NOT IN ({NOT_SPENDING_SQL})
             THEN -t.amount ELSE 0 END AS spent,
         CASE WHEN a.kind != 'investment' AND t.category = 'Income'
@@ -101,12 +102,17 @@ CREATE TEMP VIEW holdings AS
         h.shares * (coalesce(l.price, h.price) - h.cost_per_share) AS gain
     FROM main.holdings h JOIN main.accounts a ON a.id = h.account_id
     LEFT JOIN live l ON l.holding = h.id WHERE a.hidden = 0;
+CREATE TEMP TABLE worth_by_day (date TEXT PRIMARY KEY, net_worth REAL);
+CREATE TEMP VIEW net_worth_history AS SELECT date, net_worth FROM worth_by_day;
 CREATE TEMP VIEW budgets AS SELECT category, monthly FROM main.budgets;
 CREATE TEMP VIEW balance_history AS
     SELECT b.date, a.name AS account, b.balance
     FROM main.balances b JOIN main.accounts a ON a.id = b.account_id WHERE a.hidden = 0;
 """
-VIEW_NAMES = {"accounts", "transactions", "holdings", "budgets", "balance_history"}
+VIEW_NAMES = {
+    "accounts", "transactions", "holdings", "budgets", "balance_history", "net_worth_history",
+}  # fmt: skip
+NOW = re.compile(r"'now'(?:\s*,\s*'localtime')?", re.IGNORECASE)
 SCHEMA_TEXT = """Tables for SQL (SQLite, read only):
 accounts(id, institution, name, type, currency, balance, balance_date) - type is cash, savings, \
 credit, loan, investment or other; money owed is a negative balance
@@ -115,7 +121,8 @@ pending) - date is YYYY-MM-DD, month is YYYY-MM; sum(spent) is spending and sum(
 income, both already leave out transfers
 holdings(account, symbol, name, type, shares, price, value, cost, gain)
 budgets(category, monthly)
-balance_history(date, account, balance)"""
+balance_history(date, account, balance)
+net_worth_history(date, net_worth) - both histories start the day the user connected"""
 SAFE_ACTIONS = {cipher.SQLITE_SELECT, cipher.SQLITE_RECURSIVE}
 REFUSED_FUNCTIONS = {"load_extension", "sqlcipher_export", "randomblob", "zeroblob"}
 
@@ -134,20 +141,31 @@ def _allow(action: int, first: str | None, second: str | None, _db: str | None, 
     return cipher.SQLITE_DENY
 
 
+def _by_month(a: str, b: str) -> int:
+    """Compares only the year and month, so month >= '2026-07-01' keeps all of July."""
+    return (a[:7] > b[:7]) - (a[:7] < b[:7])
+
+
 def query(sql: str, live: bool = False) -> tuple[list[str], list[list[Any]], bool]:
     """Run one SELECT over the money tables. Returns columns, rows and whether rows were cut."""
     with closing(connect()) as conn:
         priced = any(name in sql.lower() for name in ("holdings", "accounts"))
         prices = live_prices(conn, live and priced)
+        worth = insights.net_worth_history(conn, live) if "net_worth" in sql.lower() else []
+        conn.create_collation("month", _by_month)
         conn.executescript(VIEWS)
         with conn:
             conn.executemany("INSERT INTO live VALUES (?, ?, ?, ?)", prices)
+            conn.executemany(
+                "INSERT INTO worth_by_day VALUES (?, ?)", [(p.date, p.value) for p in worth]
+            )
         conn.execute("PRAGMA query_only = ON")
         conn.set_authorizer(_allow)
         deadline = time.monotonic() + QUERY_SECONDS
         conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 5000)
         try:
-            cursor = conn.execute(sql.strip().rstrip(";"))
+            # SQLite's own 'now' is in UTC, which is already tomorrow on a North American evening.
+            cursor = conn.execute(NOW.sub(f"'{today().isoformat()}'", sql).strip().rstrip(";"))
             rows = cursor.fetchmany(SHOWN_ROWS + 1)
         except (DatabaseError, cipher.Warning, cipher.ProgrammingError) as error:
             message = str(error)
@@ -258,6 +276,13 @@ def _overview(_args: Json, setup: Setup) -> Result:
     return Result("\n".join(lines), view)
 
 
+def _when(moment: str) -> str:
+    """A saved time on the user's own clock. A plain date stays as it is."""
+    return (
+        f"{datetime.fromisoformat(moment).astimezone():%Y-%m-%d %H:%M}" if "T" in moment else moment
+    )
+
+
 def _month_name(month: str) -> str:
     return date.fromisoformat(month + "-01").strftime("%b %Y")
 
@@ -277,19 +302,28 @@ def _spending(args: Json, _setup: Setup) -> Result:
     if not found:
         raise ToolError("There are no transactions yet.")
     names = [_month_name(m.month) for m in found]
+    notes = [" (incomplete)" if m.partial else "" for m in found]
+    whole = [m for m in found if not m.partial]
     if category:
         values = [
             next((c.amount for c in m.categories if c.category == category), 0) for m in found
         ]
         lines = [f"{category} by month:"]
-        lines += [f"{n}: {money(v, currency)}" for n, v in zip(names, values, strict=True)]
+        lines += [
+            f"{name}{note}: {money(value, currency)}"
+            for name, note, value in zip(names, notes, values, strict=True)
+        ]
+        full = [v for v, m in zip(values, found, strict=True) if not m.partial]
+        if len(full) > 1:
+            lines.append(
+                f"Average of the {len(full)} full months: {money(sum(full) / len(full), currency)}"
+            )
         series = [{"name": category, "values": values}]
         chart = "bar"
     else:
         lines = ["Month | income | spending | biggest categories"]
-        for name, m in zip(names, found, strict=True):
+        for name, note, m in zip(names, notes, found, strict=True):
             top = ", ".join(f"{c.category} {money(c.amount, currency)}" for c in m.categories[:6])
-            note = " (incomplete)" if m.partial else ""
             lines.append(
                 f"{name}{note} | {money(m.income, currency)} | {money(m.spending, currency)} | "
                 f"{top}"
@@ -302,6 +336,14 @@ def _spending(args: Json, _setup: Setup) -> Result:
             f"All {len(found)} months: income {money(sum(m.income for m in found), currency)}, "
             f"spending {money(sum(m.spending for m in found), currency)}"
         )
+        if len(whole) > 1:
+            income = sum(m.income for m in whole) / len(whole)
+            spending = sum(m.spending for m in whole) / len(whole)
+            lines.append(
+                f"Average of the {len(whole)} full months: income {money(income, currency)}, "
+                f"spending {money(spending, currency)}, "
+                f"left over {money(income - spending, currency)}"
+            )
         ranked = sorted(totals, key=lambda c: -totals[c])
         lines += [f"Total {c}: {money(totals[c], currency)}" for c in ranked]
         kept, rest = ranked[:6], ranked[6:]
@@ -380,6 +422,8 @@ def _chart(args: Json, setup: Setup) -> Result:
         raise ToolError("Every column after the first must be a number.")
     if len(series) > 8:
         raise ToolError("At most 8 lines or bars per label. Group the rest together.")
+    if kind == "line" and len(labels) == 1:
+        raise ToolError(f"There is only one point, {labels[0]}, so there is no line to draw yet.")
     if len(labels) > 400:
         raise ToolError("That is too many points. Group by week or month.")
     view = {
@@ -406,7 +450,7 @@ def _portfolio(_args: Json, setup: Setup) -> Result:
     if not p.positions:
         raise ToolError("There are no investments yet.")
     c = p.currency
-    lines = [f"Portfolio value: {money(p.value, c)} ({p.prices} prices, {(p.as_of or '')[:10]})"]
+    lines = [f"Portfolio value: {money(p.value, c)} ({p.prices} prices, {_when(p.as_of or '')})"]
     if p.gain is not None and p.cost is not None:
         lines.append(
             f"Unrealized gain: {money(p.gain, c)} ({_percent(p.gain_rate)}) on "
@@ -490,7 +534,7 @@ def _quote(args: Json, _setup: Setup) -> Result:
         rows.append([q.symbol, q.name, q.price, change * 100 if change is not None else None])
         lines.append(
             f"{q.symbol} {q.name}: {money(q.price, q.currency)}, today {_percent(change)}, "
-            f"{q.kind}{', ' + q.sector if q.sector else ''} (Yahoo Finance, {q.fetched_at})"
+            f"{q.kind}{', ' + q.sector if q.sector else ''} (Yahoo Finance, {_when(q.fetched_at)})"
         )
     if missing:
         lines.append(f"Not found: {', '.join(missing)}")
@@ -606,7 +650,7 @@ OWN = [
         "show_chart",
         "Draw a chart from a SQL SELECT over the money tables.",
         {
-            "sql": _text("First column: label. Then number columns, or a group and a number"),
+            "sql": _text("First column: label. Then number columns, or a series name and a number"),
             "kind": {"type": "string", "enum": ["bar", "line", "stacked"]},
             "title": _text("The chart's title"),
         },
@@ -618,7 +662,8 @@ OWN = [
         "calculate",
         "Work out one expression exactly. Has + - * / **, sum, average, min, max, round, "
         "pmt(rate, periods, present), fv(rate, periods, payment, present), "
-        "pv(rate, periods, payment), nper(rate, payment, present), npv(rate, [flows]), "
+        "pv(rate, periods, payment), nper(rate, payment, present) for how many payments clear a "
+        "loan, interest(rate, payment, present) for all its interest, npv(rate, [flows]), "
         "irr([flows]), cagr(start, end, years), pct_change(old, new). Rates are per period: "
         "0.06/12 for 6% a year paid monthly.",
         {"expression": _text("For example (4200 - 3650) / 3650")},
@@ -629,8 +674,8 @@ OWN = [
 ]
 PYTHON = Tool(
     "run_python",
-    "Run a short Python program for longer calculations such as a loan schedule or a simulation. "
-    "Standard library only, no files, no internet. Print the result.",
+    "Run a short Python program for longer calculations such as a simulation. For loans use "
+    "calculate. Standard library only, no files, no internet. Print the result.",
     {"code": _text("The program")},
     _python,
     lambda _: "Running a calculation",

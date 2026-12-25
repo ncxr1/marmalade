@@ -32,7 +32,7 @@ Everything runs on your machine, and the backend listens on `127.0.0.1` only.
 3. In Finance mode the backend sends the question with the available tools. In a plain chat there are no tools.
 4. If the model asks for a tool, such as a read-only SQL query, the backend runs it against the database and sends the result back. This repeats until the model has an answer or reaches the limit in Settings.
 5. The answer streams back to your browser as it is written. Tables and charts arrive as structured data that the frontend draws, not as pictures.
-6. Every amount in the finished answer is compared with what the tools returned. Those that match nothing are listed under it.
+6. Every amount and percentage in the finished answer is compared with what the tools returned, and simple sums of those are worked out again. Those that can't be traced are listed under it. It is a safety net, not a guarantee: small rounded amounts can match by luck.
 
 ## Choices worth knowing
 
