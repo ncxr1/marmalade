@@ -13,9 +13,8 @@ export function describe(engine: Engine | null, all: Everything | null): { name:
   const chosen = all.models.find((m) => m.file === all.model_file);
   const outside = all.settings.engine_source === "external";
   if (outside) {
-    return engine.state === "running"
-      ? { name: pretty(engine.model ?? "Your engine"), hint: "" }
-      : { name: "Your engine", hint: "not running" };
+    const name = pretty(engine.model ?? all.settings.engine_model ?? "Your engine");
+    return { name, hint: engine.state === "running" ? "" : all.engine_away ? "not connected" : "not running" };
   }
   const name = chosen ? chosen.name : engine.model;
   if (!name) return { name: all.models.length ? "Choose a model" : "No model yet", hint: "" };
@@ -26,8 +25,10 @@ export function describe(engine: Engine | null, all: Everything | null): { name:
 export function ModelMenu() {
   const { all, engine, change, refresh, open } = useSettings();
   const { name, hint } = describe(engine, all);
-  const canThink = all?.models.find((m) => m.file === all.model_file)?.thinking;
   const managed = all?.settings.engine_source !== "external";
+  const canThink = managed
+    ? all?.models.find((m) => m.file === all.model_file)?.thinking
+    : all.engine_models.find((m) => m.id === all.engine_model)?.thinking;
   return (
     <Menu
       className="model-menu"
@@ -68,6 +69,26 @@ export function ModelMenu() {
                   </small>
                 </span>
                 {model.file === all.model_file && <Icon name="check" size={16} />}
+              </button>
+            ))}
+          {!managed &&
+            all.engine_models.map((model) => (
+              <button
+                key={model.id}
+                type="button"
+                className="menu-item"
+                role="menuitemradio"
+                aria-checked={model.id === all.engine_model}
+                onClick={() => {
+                  close();
+                  void change({ engine_model: model.id });
+                }}
+              >
+                <span>
+                  {pretty(model.name)}
+                  {model.tools === false && <small>Chat only, can't use the finance tools</small>}
+                </span>
+                {model.id === all.engine_model && <Icon name="check" size={16} />}
               </button>
             ))}
           {managed && all && !all.models.length && (

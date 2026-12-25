@@ -7,7 +7,7 @@ from datetime import date
 from marmalade.money.accounts import connection, list_accounts
 from marmalade.money.categories import CATEGORIES
 from marmalade.money.insights import oldest_day
-from marmalade.plan import Abilities
+from marmalade.plan import Abilities, away
 from marmalade.settings import Settings
 from marmalade.tools import SCHEMA_TEXT
 
@@ -16,13 +16,14 @@ LENGTHS = {
     "normal": "Answer directly first, then add only what helps.",
     "detailed": "Answer directly first, then explain your reasoning and the details fully.",
 }
-CHAT = "You are Marmalade, a helpful assistant that runs privately on the user's own computer."
+CHAT = "You are Marmalade, a helpful assistant."
+HOME = "You run privately on the user's own computer."
 NO_LOOKUP = (
     "You can't see the user's accounts or the internet in this chat. If they ask about their own "
     "money, tell them to turn on Finance below the message box."
 )
-FINANCE = """You are Marmalade, a careful personal finance assistant that runs privately on the \
-user's own computer. You can look things up in the user's own accounts with tools.
+FINANCE = """You are Marmalade, a careful personal finance assistant. You can look things up in \
+the user's own accounts with tools.
 
 Rules:
 - Get every figure from a tool or from what the user wrote. Never guess or recall one.
@@ -62,6 +63,8 @@ def system_prompt(
 ) -> str:
     finance = mode == "finance" and abilities.tools
     parts = [FINANCE if finance else CHAT, LENGTHS[settings.reply_length]]
+    if not away(settings):
+        parts.insert(1, HOME)
     parts.append(f"Today is {today:%A}, {today.isoformat()}.")
     if finance:
         parts += [_data_line(conn), SCHEMA_TEXT, f"Categories: {', '.join(CATEGORIES)}."]

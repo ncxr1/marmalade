@@ -197,12 +197,12 @@ def test_data_survives_reconnecting(client: TestClient, script: Script) -> None:
 def test_model_name_comes_from_the_engine_models_answer() -> None:
     from marmalade.engine import parse_models
 
-    assert (
-        parse_models({"data": [{"id": "granite-4.0-micro-Q4_K_M.gguf"}]})
-        == "granite-4.0-micro-Q4_K_M"
-    )
-    assert parse_models({"data": [{"id": "/home/me/models/granite.gguf"}]}) == "granite"
-    assert parse_models({"data": []}) is None
+    def named(*ids: str) -> list[str]:
+        return [offer.name for offer in parse_models({"data": [{"id": i} for i in ids]})]
+
+    assert named("some-model-Q4_K_M.gguf") == ["some-model-Q4_K_M"]
+    assert named("/home/me/models/some.gguf", "Other") == ["some", "Other"]
+    assert named() == []
 
 
 def test_parse_chunk_reads_tool_calls_errors_and_length() -> None:

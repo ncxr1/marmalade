@@ -12,7 +12,7 @@ from marmalade.hardware import Memory
 from marmalade.plan import MIB, Model, Situation, abilities, notes, plan_engine
 from marmalade.settings import Settings
 
-FACTS = ModelFacts("granite", 131072, 40, 81920, tools=True, thinking=False)
+FACTS = ModelFacts("some", 131072, 40, 81920, tools=True, thinking=False)
 SMALL = Model("small.gguf", "small", 2000 * MIB, FACTS)
 BIG = Model("big.gguf", "big", 9000 * MIB, FACTS)
 LAPTOP = Memory(ram_free=9000, ram_total=16000, gpu_free=5800, gpu_total=6000)
@@ -152,13 +152,3 @@ def test_a_model_that_cannot_fit_says_so_where_it_is_chosen() -> None:
     huge = Model("huge.gguf", "huge", 60_000 * MIB, FACTS)
     situation = Situation(model=huge, engine=plan_engine(huge, Settings(), LAPTOP))
     assert "model_file" in [n.setting for n in notes(Settings(), situation) if n.kind == "warning"]
-
-
-def test_an_engine_on_another_computer_is_pointed_out() -> None:
-    def warned(url: str) -> bool:
-        chosen = Settings(engine_source="external", engine_url=url)
-        return any(n.setting == "engine_url" for n in notes(chosen, Situation()))
-
-    assert warned("http://192.168.1.20:8080/v1")
-    assert not warned("http://127.0.0.1:8089/v1")
-    assert not warned("http://localhost:8089/v1")

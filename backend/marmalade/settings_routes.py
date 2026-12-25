@@ -6,10 +6,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ValidationError
 
-from marmalade import engines, hardware, secrets_store, settings, state
+from marmalade import engine_key, engines, hardware, secrets_store, settings, state
 from marmalade.config import data_dir
 from marmalade.engine import EngineInfo, engine_info
-from marmalade.plan import Abilities, EnginePlan, Note, notes, plan_engine
+from marmalade.plan import Abilities, EnginePlan, Note, away, notes, plan_engine
 
 router = APIRouter(prefix="/api")
 
@@ -34,12 +34,23 @@ class EngineState(BaseModel):
     restart: str | None = None  # why it should restart to match the settings
 
 
+class OfferedModel(BaseModel):
+    id: str
+    name: str
+    tools: bool | None
+    thinking: bool | None
+
+
 class Everything(BaseModel):
     settings: settings.Settings
     defaults: settings.Settings
     abilities: Abilities
     notes: list[Note]
     engine: EngineState
+    engine_away: str | None  # who runs the model, if not this computer
+    engine_key: bool  # whether a key is saved for the address. The key itself is never shown
+    engine_model: str | None  # the one that will be used
+    engine_models: list[OfferedModel]
     engine_build: str | None
     strata: bool
     model_file: str | None  # the model that will be used
@@ -54,6 +65,7 @@ class Everything(BaseModel):
 def _engine(chosen: settings.Settings, info: EngineInfo) -> EngineState:
     managed = engines.managed()
     problem = engines.exit_problem()
+    outside = chosen.engine_source == "external"
     if info.online:
         kind = "running"
     elif managed:
@@ -63,7 +75,7 @@ def _engine(chosen: settings.Settings, info: EngineInfo) -> EngineState:
     return EngineState(
         state=kind,
         model=info.model,
-        error=problem if kind == "failed" else None,
+        error=problem if kind == "failed" else info.problem if outside else None,
         managed=managed,
         context=info.context,
         restart=engines.restart_reason(chosen),
@@ -74,7 +86,7 @@ def _engine(chosen: settings.Settings, info: EngineInfo) -> EngineState:
 async def engine_status() -> EngineState:
     """Asked for every few seconds, so it leaves out anything slow."""
     chosen = settings.load()
-    return _engine(chosen, await engine_info(chosen.engine_url))
+    return _engine(chosen, await engine_info(await state.target(chosen)))
 
 
 @router.get("/settings")
@@ -104,6 +116,15 @@ async def read_settings() -> Everything:
         abilities=now.abilities,
         notes=notes(now.settings, now.situation),
         engine=_engine(now.settings, now.engine),
+        engine_away=away(now.settings),
+        engine_key=now.target.key is not None,
+        engine_model=now.target.model,
+        engine_models=[
+            OfferedModel(id=o.id, name=o.name, tools=o.tools, thinking=o.thinking)
+            for o in now.engine.offers
+        ]
+        if now.settings.engine_source == "external"
+        else [],
         engine_build=build.kind if build else None,
         strata=engines.strata_installed(),
         model_file=now.situation.model.file if now.situation.model else None,
@@ -134,6 +155,26 @@ async def change_settings(patch: dict[str, Any]) -> Everything:
         raise HTTPException(422, f"{problem['loc'][0]}: {problem['msg']}") from error
     if saved.engine_source == "external":
         engines.stop()  # only one engine at a time
+    return await read_settings()
+
+
+class Key(BaseModel):
+    key: str
+
+
+@router.put("/engine/key")
+async def save_key(body: Key) -> Everything:
+    """Keep a key for the engine address that is set."""
+    try:
+        engine_key.save(settings.load().engine_url, body.key)
+    except engine_key.KeyProblem as error:
+        raise HTTPException(422, str(error)) from error
+    return await read_settings()
+
+
+@router.delete("/engine/key")
+async def remove_key() -> Everything:
+    engine_key.remove()
     return await read_settings()
 
 

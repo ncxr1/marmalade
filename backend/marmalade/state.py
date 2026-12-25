@@ -8,9 +8,9 @@ from dataclasses import dataclass, replace
 import anyio
 import anyio.to_thread
 
-from marmalade import engines, hardware, sandbox, settings
+from marmalade import engine_key, engines, hardware, sandbox, settings
 from marmalade.db import connect
-from marmalade.engine import EngineError, EngineInfo, engine_info
+from marmalade.engine import EngineError, EngineInfo, Target, engine_info
 from marmalade.money.accounts import connection_row, summary_row
 from marmalade.plan import Abilities, Situation, abilities, plan_engine
 
@@ -21,6 +21,7 @@ LOAD_SECONDS = 300
 class Now:
     settings: settings.Settings
     engine: EngineInfo
+    target: Target
     situation: Situation
     abilities: Abilities
 
@@ -54,10 +55,21 @@ def _situation(chosen: settings.Settings) -> Situation:
     )
 
 
+async def target(chosen: settings.Settings) -> Target:
+    """The engine the settings point at, with the key saved for it."""
+    if chosen.engine_source == "managed":
+        return Target(chosen.engine_url)
+    key = await anyio.to_thread.run_sync(engine_key.load, chosen.engine_url)
+    return Target(chosen.engine_url, chosen.engine_model, key)
+
+
 async def now() -> Now:
     chosen = settings.load()
     situation = await anyio.to_thread.run_sync(_situation, chosen)
-    info = await engine_info(chosen.engine_url)
+    aim = await target(chosen)
+    info = await engine_info(aim)
+    if chosen.engine_source == "external" and info.model_id:
+        aim = replace(aim, model=info.model_id)
     situation = replace(situation, running_context=info.context if info.online else None)
     able = abilities(chosen, situation)
     # A running engine knows best what its model can do.
@@ -65,7 +77,7 @@ async def now() -> Now:
         able = able.model_copy(update={"tools": info.tools})
     if info.thinking is not None:
         able = able.model_copy(update={"thinking": chosen.thinking and info.thinking})
-    return Now(chosen, info, situation, able)
+    return Now(chosen, info, aim, situation, able)
 
 
 def needs_start(chosen: settings.Settings, online: bool) -> bool:
@@ -81,7 +93,7 @@ async def wait_until_ready(url: str) -> None:
     """Wait for a model that is loading."""
     deadline = time.monotonic() + LOAD_SECONDS
     while time.monotonic() < deadline:
-        if (await engine_info(url)).online:
+        if (await engine_info(Target(url))).online:
             return
         if not engines.managed():
             raise EngineError(engines.exit_problem() or "The engine stopped before it was ready.")

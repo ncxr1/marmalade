@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
-import { disconnectBank, startEngine, stopEngine } from "./api";
+import { disconnectBank, removeEngineKey, saveEngineKey, startEngine, stopEngine } from "./api";
 import type { Connection, Everything, Settings } from "./api";
 import { ago, gigabytes, tokens } from "./format";
 import { Icon } from "./icons";
@@ -216,6 +216,135 @@ function EngineRow({ all }: { all: Everything }) {
   );
 }
 
+const STRATA = "http://127.0.0.1:8089/v1";
+const DIGBY = { engine_url: "https://api.cql.ca/v1", engine_model: "Digby-Dart-1" };
+const DIGBY_KEYS = "https://app.cql.ca/account/keys";
+
+function KeyRow({ all }: { all: Everything }) {
+  const { refresh } = useSettings();
+  const [key, setKey] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const act = (job: Promise<unknown>) =>
+    void job
+      .then(() => {
+        setKey("");
+        setProblem(null);
+      })
+      .catch((error: Error) => setProblem(error.message))
+      .finally(refresh);
+  const place = all.key_place === "keyring" ? "your system's keyring" : "a private file in the data folder";
+  return (
+    <Row
+      title="Key"
+      stacked={!all.engine_key}
+      text={
+        <>
+          {all.engine_key ? (
+            `Saved in ${place}. It is only ever sent to this address.`
+          ) : all.settings.engine_url === DIGBY.engine_url ? (
+            <>
+              <a href={DIGBY_KEYS} target="_blank" rel="noreferrer">
+                Get a key from CQL
+              </a>{" "}
+              and paste it here. It is kept in {place}.
+            </>
+          ) : (
+            `Only if it asks for one. It is kept in ${place}.`
+          )}
+          {problem && <span className="problem">{problem}</span>}
+        </>
+      }
+    >
+      {all.engine_key ? (
+        <button type="button" className="button" onClick={() => act(removeEngineKey())}>
+          Remove
+        </button>
+      ) : (
+        <form
+          className="key-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            act(saveEngineKey(key));
+          }}
+        >
+          <input
+            type="password"
+            value={key}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Paste your key"
+            aria-label="Key"
+            onChange={(event) => setKey(event.target.value)}
+          />
+          <button type="submit" className="button primary" disabled={!key.trim()}>
+            Save
+          </button>
+        </form>
+      )}
+    </Row>
+  );
+}
+
+function OwnEngine({ all, change }: PartProps) {
+  const { settings, engine_models: offers } = all;
+  const engine = useSettings().engine ?? all.engine;
+  return (
+    <>
+      <Row
+        title="Its address"
+        setting="engine_url"
+        stacked
+        text={
+          <>
+            Any engine with an OpenAI-style address works.{" "}
+            <button type="button" className="text-button" onClick={() => change(DIGBY)}>
+              Use Digby from CQL
+            </button>
+            {all.strata && (
+              <>
+                {" or "}
+                <button type="button" className="text-button" onClick={() => change({ engine_url: STRATA })}>
+                  Strata on this computer
+                </button>
+              </>
+            )}
+          </>
+        }
+      >
+        <TextSetting
+          key={settings.engine_url}
+          label="Engine address"
+          value={settings.engine_url}
+          onSave={(engine_url) => change({ engine_url })}
+        />
+      </Row>
+      <KeyRow key={settings.engine_url} all={all} />
+      <Row
+        title="Model"
+        text={
+          engine.state === "running"
+            ? `Connected${engine.context ? `, with room for a ${tokens(engine.context)} conversation` : ""}.`
+            : (engine.error ?? "Not connected.")
+        }
+      >
+        {offers.length > 1 && (
+          <select
+            aria-label="Model"
+            value={all.engine_model ?? ""}
+            onChange={(event) => change({ engine_model: event.target.value })}
+          >
+            {offers.map((offer) => (
+              <option key={offer.id} value={offer.id}>
+                {offer.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+    </>
+  );
+}
+
 function ModelPart({ all, change }: PartProps) {
   const { settings, models, plan, memory } = all;
   const own = settings.engine_source === "managed";
@@ -228,41 +357,16 @@ function ModelPart({ all, change }: PartProps) {
       <Row
         title="Run models with"
         setting="engine_source"
-        text={own ? "Marmalade starts and stops llama.cpp for you." : undefined}
+        text={own ? "Marmalade starts and stops llama.cpp for you." : "One you started yourself, or an online service."}
       >
         <Choice
           label="Run models with"
           value={settings.engine_source}
-          options={[["managed", "Marmalade"], ["external", "My own engine"]]}
+          options={[["managed", "Marmalade"], ["external", "Another engine"]]}
           onChange={(engine_source) => change({ engine_source })}
         />
       </Row>
-      {!own && (
-        <Row
-          title="Its address"
-          setting="engine_url"
-          stacked
-          text={
-            all.strata ? (
-              <>
-                Any engine with an OpenAI-style address works.{" "}
-                <button type="button" className="text-button" onClick={() => change({ engine_url: "http://127.0.0.1:8089/v1" })}>
-                  Use Strata's address
-                </button>
-              </>
-            ) : (
-              "Any engine with an OpenAI-style address works."
-            )
-          }
-        >
-          <TextSetting
-            key={settings.engine_url}
-            label="Engine address"
-            value={settings.engine_url}
-            onSave={(engine_url) => change({ engine_url })}
-          />
-        </Row>
-      )}
+      {!own && <OwnEngine all={all} change={change} />}
       {own && (
         <>
           <Row
@@ -442,7 +546,7 @@ function Data({ all }: { all: Everything }) {
         title="Where it is"
         text={
           <>
-            Chats, accounts and settings are in <code>{all.data_dir}</code> on this computer and nowhere else.
+            Chats, accounts and settings are in <code>{all.data_dir}</code> on this computer.
           </>
         }
       />
@@ -465,10 +569,10 @@ function Data({ all }: { all: Everything }) {
                 ]
                   .filter(Boolean)
                   .join(", and ")
-                  .replace(/^a/, "A") + ". Nothing else."
-              : "Nothing, except when you press Sync."}{" "}
-            {all.notes.some((note) => note.setting === "engine_url")
-              ? "Your chats go to the engine you set under Model."
+                  .replace(/^a/, "A") + "."
+              : "Nothing about your accounts, except when you press Sync."}{" "}
+            {all.engine_away
+              ? `Your chats go to ${all.engine_away}, which runs the model.`
               : "Your chats never leave this computer."}
           </>
         }

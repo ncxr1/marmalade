@@ -108,7 +108,9 @@ function Hurdle({ finance }: { finance: boolean }) {
   if (!all || !engine) return null;
   const outside = all.settings.engine_source === "external";
   let text = "";
-  if (outside && engine.state !== "running") text = `Nothing is answering at ${all.settings.engine_url}.`;
+  if (outside && engine.state !== "running") {
+    text = engine.error ?? `Nothing is answering at ${all.settings.engine_url}.`;
+  }
   else if (engine.state === "failed") text = "The model stopped by itself. Your next message starts it again.";
   else if (!outside && engine.state === "stopped") {
     if (!all.engine_build) text = "llama.cpp isn't installed, so there is nothing to run a model with.";

@@ -12,7 +12,7 @@ from typing import Any, cast
 import anyio.to_thread
 
 from marmalade import figures
-from marmalade.engine import Delta, Request
+from marmalade.engine import Delta, Request, Target
 from marmalade.tools import Json, Setup, Tool, ToolError, compact
 
 CHARS_PER_TOKEN = 3.2  # on the low side, because figures take more tokens than words
@@ -32,7 +32,7 @@ class Event:
 class Turn:
     """One question and everything needed to answer it."""
 
-    url: str
+    target: Target
     system: str
     history: list[Json]  # ends with the user's message
     tools: dict[str, Tool]
@@ -211,7 +211,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             told_trimmed = True
             yield Event("trimmed", {})
         request = Request(
-            turn.url, messages, turn.temperature, turn.thinking, reply, schemas, may_call
+            turn.target, messages, turn.temperature, turn.thinking, reply, schemas, may_call
         )
         parts: dict[int, Call] = {}
         cut_off = False

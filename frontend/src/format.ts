@@ -77,7 +77,11 @@ export function ago(iso: string, now = Date.now()): string {
 
 export const gigabytes = (mebibytes: number) => `${(mebibytes / 1024).toFixed(1)} GB`;
 export const tokens = (count: number) =>
-  count >= 1024 ? `${Math.round(count / 1024)}K` : String(count);
+  count >= 1024 * 1024
+    ? `${Math.round(count / 1024 / 1024)}M`
+    : count >= 1024
+      ? `${Math.round(count / 1024)}K`
+      : String(count);
 
 export function toCsv(columns: string[], rows: Cell[][]): string {
   const quote = (value: Cell) => {

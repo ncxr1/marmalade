@@ -27,6 +27,17 @@ FALLBACK_KV = 200_000  # bytes per token when the model file doesn't say
 FINANCE_CONTEXT = 8192  # the finance tools and their results need at least this
 
 
+def is_local(url: str) -> bool:
+    return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+def away(settings: Settings) -> str | None:
+    """Who runs the model, when that isn't this computer."""
+    if settings.engine_source == "managed" or is_local(settings.engine_url):
+        return None
+    return urlsplit(settings.engine_url).hostname
+
+
 @dataclass(frozen=True)
 class Model:
     file: str
@@ -196,10 +207,6 @@ def abilities(settings: Settings, situation: Situation) -> Abilities:
     )
 
 
-def is_local(url: str) -> bool:
-    return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
-
-
 def notes(settings: Settings, situation: Situation) -> list[Note]:
     """Where one setting changes what another does."""
     found: list[Note] = []
@@ -257,20 +264,13 @@ def notes(settings: Settings, situation: Situation) -> list[Note]:
                 "Set to automatic" if settings.context != AUTO_CONTEXT else None,
                 {"context": AUTO_CONTEXT} if settings.context != AUTO_CONTEXT else None,
             )
-    if not managed:
+    if not managed and not away(settings):
         add(
             "engine_source",
             "info",
             "Marmalade uses whatever that engine has loaded. Its own model, chip and "
             "conversation length apply.",
         )
-        if not is_local(settings.engine_url):
-            add(
-                "engine_url",
-                "warning",
-                "That address isn't this computer, so your chats and anything looked up for them "
-                "are sent there.",
-            )
     if situation.has_holdings and not settings.market_data:
         add(
             "market_data",

@@ -107,7 +107,7 @@ async def _prepare(conversation_id: str) -> agent.Turn:
     finance = conversation.mode == "finance"
     context = now.abilities.context
     return agent.Turn(
-        url=now.settings.engine_url,
+        target=now.target,
         system=prompt,
         history=_history(conversation.messages),
         tools=available(now.abilities) if finance else {},

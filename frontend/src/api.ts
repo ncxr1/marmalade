@@ -175,6 +175,7 @@ export interface Settings {
   thinking: boolean;
   engine_source: "managed" | "external";
   engine_url: string;
+  engine_model: string | null;
   model_file: string | null;
   device: "auto" | "gpu" | "cpu";
   context: number;
@@ -227,6 +228,10 @@ export interface Everything {
   };
   notes: Note[];
   engine: Engine;
+  engine_away: string | null; // who runs the model, if not this computer
+  engine_key: boolean;
+  engine_model: string | null;
+  engine_models: { id: string; name: string; tools: boolean | null; thinking: boolean | null }[];
   engine_build: string | null;
   strata: boolean;
   model_file: string | null;
@@ -244,6 +249,8 @@ export const changeSettings = (patch: Partial<Settings>) =>
 export const getEngine = () => request<Engine>("/api/engine");
 export const startEngine = () => request<unknown>("/api/engine/start", "POST", {});
 export const stopEngine = () => request<unknown>("/api/engine/stop", "POST");
+export const saveEngineKey = (key: string) => request<Everything>("/api/engine/key", "PUT", { key });
+export const removeEngineKey = () => request<Everything>("/api/engine/key", "DELETE");
 
 // --- Money ---
 

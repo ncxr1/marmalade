@@ -45,7 +45,10 @@ describe("labels and times", () => {
     expect(ago("2026-12-23T10:00:00Z", now)).toBe("yesterday");
   });
 
-  it("writes context sizes the way models do", () => expect(tokens(16384)).toBe("16K"));
+  it("writes context sizes the way models do", () => {
+    expect(tokens(16384)).toBe("16K");
+    expect(tokens(1048576)).toBe("1M");
+  });
 });
 
 describe("tables", () => {

@@ -37,6 +37,7 @@ class Settings(BaseModel):
     engine_url: Annotated[str, Field(pattern=r"^https?://\S+$")] = Field(
         default_factory=config.engine_url
     )
+    engine_model: str | None = None  # which one to use, from an engine that offers several
     model_file: str | None = None
     device: Device = "auto"
     context: Annotated[int, Field(ge=0, le=1_048_576)] = AUTO_CONTEXT
