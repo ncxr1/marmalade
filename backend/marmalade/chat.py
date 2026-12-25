@@ -2,32 +2,43 @@
 """The chat API: saved conversations and streamed replies."""
 
 import json
-import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import closing
 from typing import Any
 
+import anyio.to_thread
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from marmalade import engines, settings, store
+from marmalade import agent, engines, state, store
 from marmalade.db import connect
-from marmalade.engine import EngineError, engine_info, stream_chat
+from marmalade.engine import EngineError, stream_chat
+from marmalade.money.accounts import today
+from marmalade.prompts import system_prompt
+from marmalade.tools import Setup, available
 
 router = APIRouter(prefix="/api")
+KEEP_STEPS = 2  # how many earlier answers go back to the model with their lookups
+
+
+class NewConversation(BaseModel):
+    mode: store.Mode = "chat"
+    place: store.Place = ""
 
 
 class NewMessage(BaseModel):
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=200_000)
+    replaces: int | None = None  # an earlier message to rewrite, dropping what came after
 
 
-class Rename(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+class Change(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    mode: store.Mode | None = None
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
 def _title_from(text: str) -> str:
@@ -35,37 +46,17 @@ def _title_from(text: str) -> str:
     return title if len(title) <= 50 else title[:49].rstrip() + "…"
 
 
-class EngineStatus(BaseModel):
-    online: bool
-    model: str | None
-    state: str
-    error: str | None = None
-
-
-@router.get("/engine")
-async def engine_status() -> EngineStatus:
-    online, model = await engine_info()
-    if online:
-        state = "running"
-    elif engines.managed():
-        state = "loading"
-    elif problem := engines.exit_problem():
-        return EngineStatus(online=False, model=None, state="failed", error=problem)
-    else:
-        state = "stopped"
-    return EngineStatus(online=online, model=model, state=state)
-
-
 @router.get("/conversations")
-def list_conversations() -> list[store.Conversation]:
+def list_conversations(search: str = "") -> list[store.Conversation]:
     with closing(connect()) as conn:
-        return store.list_conversations(conn)
+        return store.list_conversations(conn, search.strip())
 
 
 @router.post("/conversations", status_code=201)
-def create_conversation() -> store.Conversation:
+def create_conversation(body: NewConversation | None = None) -> store.Conversation:
+    body = body or NewConversation()
     with closing(connect()) as conn:
-        return store.create_conversation(conn)
+        return store.create_conversation(conn, body.mode, body.place)
 
 
 @router.get("/conversations/{conversation_id}")
@@ -78,11 +69,14 @@ def get_conversation(conversation_id: str) -> store.ConversationDetail:
 
 
 @router.patch("/conversations/{conversation_id}")
-def rename_conversation(conversation_id: str, body: Rename) -> dict[str, str]:
+def change_conversation(conversation_id: str, body: Change) -> store.Conversation:
+    title = body.title.strip() if body.title else None
     with closing(connect()) as conn:
-        if not store.rename_conversation(conn, conversation_id, body.title.strip()):
-            raise HTTPException(404, "No such conversation")
-    return {"title": body.title.strip()}
+        store.change_conversation(conn, conversation_id, title or None, body.mode)
+        found = store.get_conversation(conn, conversation_id)
+    if found is None:
+        raise HTTPException(404, "No such conversation")
+    return store.Conversation(**found.model_dump(exclude={"messages"}))
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
@@ -92,37 +86,89 @@ def delete_conversation(conversation_id: str) -> None:
             raise HTTPException(404, "No such conversation")
 
 
-def _save_reply(conversation_id: str, content: str, reasoning: str) -> int:
+def _history(messages: list[store.Message]) -> list[dict[str, Any]]:
+    replies = [m.id for m in messages if m.role == "assistant"]
+    recent = set(replies[-KEEP_STEPS:])
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        out += agent.past(message.role, message.content, message.steps, message.id in recent)
+    return out
+
+
+async def _prepare(conversation_id: str) -> agent.Turn:
+    now = await state.now()
     with closing(connect()) as conn:
-        return store.add_message(conn, conversation_id, "assistant", content, reasoning)
+        conversation = store.get_conversation(conn, conversation_id)
+        if conversation is None:
+            raise EngineError("This chat was deleted.")
+        prompt = system_prompt(
+            conn, conversation.mode, conversation.place, now.settings, now.abilities, today()
+        )
+    finance = conversation.mode == "finance"
+    context = now.abilities.context
+    return agent.Turn(
+        url=now.settings.engine_url,
+        system=prompt,
+        history=_history(conversation.messages),
+        tools=available(now.abilities) if finance else {},
+        setup=Setup(now.abilities, rows=60 if context >= 16384 else 25),
+        rounds=now.settings.tool_rounds,
+        temperature=now.settings.temperature,
+        thinking=now.abilities.thinking,
+        context=context,
+    )
 
 
-async def reply_events(conversation_id: str, history: list[dict[str, str]]) -> AsyncGenerator[str]:
+def _save(conversation_id: str, turn: agent.Turn) -> int | None:
+    with closing(connect()) as conn:
+        return store.add_message(
+            conn, conversation_id, "assistant", turn.content, turn.reasoning.strip(),
+            turn.steps, turn.figures,
+        )  # fmt: skip
+
+
+async def reply_events(conversation_id: str) -> AsyncGenerator[str]:
     """Stream the model's reply as server-sent events and save it.
 
     If the browser stops listening (the stop button), whatever was written so far is kept.
     """
-    content = ""
-    reasoning = ""
+    turn: agent.Turn | None = None
     saved = False
     try:
-        async for delta in stream_chat(
-            [{"role": "system", "content": settings.load().system_prompt}, *history]
-        ):
-            content += delta.content
-            reasoning += delta.reasoning
-            yield _sse("delta", {"content": delta.content, "reasoning": delta.reasoning})
-        message_id = _save_reply(conversation_id, content, reasoning)
+        now = await state.now()
+        if state.needs_start(now.settings, now.engine.online):
+            yield _sse("status", {"text": "Loading the model…"})
+            try:
+                await anyio.to_thread.run_sync(engines.start)
+            except engines.EngineBusy as error:
+                raise EngineError(str(error)) from error
+        if engines.managed():
+            await state.wait_until_ready(now.settings.engine_url)
+        engines.touch()
+        turn = await _prepare(conversation_id)
+        yield _sse("status", {"text": ""})
+        async for event in agent.run(turn, stream_chat):
+            engines.touch()
+            yield _sse(event.kind, event.data)
+        message_id = _save(conversation_id, turn)
         saved = True
         yield _sse("done", {"message_id": message_id})
     except EngineError as error:
-        if content or reasoning:
-            _save_reply(conversation_id, content, reasoning)
-            saved = True
+        if turn and (turn.content or turn.steps):
+            _save(conversation_id, turn)
+        saved = True
         yield _sse("error", {"message": str(error)})
     finally:
-        if not saved and (content or reasoning):
-            _save_reply(conversation_id, content, reasoning)
+        if not saved and turn and (turn.content or turn.reasoning or turn.steps):
+            _save(conversation_id, turn)
+
+
+def _stream(conversation_id: str) -> StreamingResponse:
+    return StreamingResponse(
+        reply_events(conversation_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/conversations/{conversation_id}/messages")
@@ -131,19 +177,33 @@ def send_message(conversation_id: str, body: NewMessage) -> StreamingResponse:
         conversation = store.get_conversation(conn, conversation_id)
         if conversation is None:
             raise HTTPException(404, "No such conversation")
+        first = not conversation.messages
+        if body.replaces is not None:
+            old = next((m for m in conversation.messages if m.id == body.replaces), None)
+            if old is None or old.role != "user":
+                raise HTTPException(404, "No such message")
+            store.delete_from(conn, conversation_id, old.id)
+            first = old.id == conversation.messages[0].id
         store.add_message(conn, conversation_id, "user", body.content)
-        if conversation.title == store.DEFAULT_TITLE:
-            store.rename_conversation(conn, conversation_id, _title_from(body.content))
-        history = _history(conn, conversation_id)
-    return StreamingResponse(
-        reply_events(conversation_id, history),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+        if first and conversation.title in (
+            store.DEFAULT_TITLE,
+            _title_from(conversation.messages[0].content) if conversation.messages else "",
+        ):
+            store.change_conversation(conn, conversation_id, _title_from(body.content), None)
+    return _stream(conversation_id)
 
 
-def _history(conn: sqlite3.Connection, conversation_id: str) -> list[dict[str, str]]:
-    return [
-        {"role": message.role, "content": message.content}
-        for message in store.get_messages(conn, conversation_id)
-    ]
+@router.post("/conversations/{conversation_id}/retry")
+def retry(conversation_id: str) -> StreamingResponse:
+    """Answer the last question again."""
+    with closing(connect()) as conn:
+        conversation = store.get_conversation(conn, conversation_id)
+        if conversation is None:
+            raise HTTPException(404, "No such conversation")
+        asked = [m for m in conversation.messages if m.role == "user"]
+        if not asked:
+            raise HTTPException(409, "There is no question to answer yet")
+        after = [m for m in conversation.messages if m.id > asked[-1].id]
+        if after:
+            store.delete_from(conn, conversation_id, after[0].id)
+    return _stream(conversation_id)

@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The API for settings and the engine. One answer holds the choices and what they come to."""
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ValidationError
+
+from marmalade import engines, hardware, secrets_store, settings, state
+from marmalade.config import data_dir
+from marmalade.engine import EngineInfo, engine_info
+from marmalade.plan import Abilities, EnginePlan, Note, notes, plan_engine
+
+router = APIRouter(prefix="/api")
+
+
+class ModelOption(BaseModel):
+    file: str
+    name: str
+    size: int
+    context: int | None
+    tools: bool | None
+    thinking: bool | None
+    fits: bool
+    summary: str
+
+
+class EngineState(BaseModel):
+    state: Literal["running", "loading", "stopped", "failed"]
+    model: str | None
+    error: str | None = None
+    managed: bool
+    context: int | None = None
+    restart: str | None = None  # why it should restart to match the settings
+
+
+class Everything(BaseModel):
+    settings: settings.Settings
+    defaults: settings.Settings
+    abilities: Abilities
+    notes: list[Note]
+    engine: EngineState
+    engine_build: str | None
+    strata: bool
+    model_file: str | None  # the model that will be used
+    models: list[ModelOption]
+    plan: EnginePlan | None
+    memory: dict[str, int | None]
+    data_dir: str
+    models_dir: str
+    key_place: Literal["keyring", "file"]
+
+
+def _engine(chosen: settings.Settings, info: EngineInfo) -> EngineState:
+    managed = engines.managed()
+    problem = engines.exit_problem()
+    if info.online:
+        kind = "running"
+    elif managed:
+        kind = "loading"
+    else:
+        kind = "failed" if problem else "stopped"
+    return EngineState(
+        state=kind,
+        model=info.model,
+        error=problem if kind == "failed" else None,
+        managed=managed,
+        context=info.context,
+        restart=engines.restart_reason(chosen),
+    )
+
+
+@router.get("/engine")
+async def engine_status() -> EngineState:
+    """Asked for every few seconds, so it leaves out anything slow."""
+    chosen = settings.load()
+    return _engine(chosen, await engine_info(chosen.engine_url))
+
+
+@router.get("/settings")
+async def read_settings() -> Everything:
+    now = await state.now()
+    build, free = engines.find_llama(), state.memory()
+    options: list[ModelOption] = []
+    for model in engines.list_models():
+        plan = plan_engine(model, now.settings, free)
+        facts = model.facts
+        options.append(
+            ModelOption(
+                file=model.file,
+                name=model.name,
+                size=model.size,
+                context=facts.context if facts else None,
+                tools=facts.tools if facts else None,
+                thinking=facts.thinking if facts else None,
+                fits=plan.fits,
+                summary=plan.summary,
+            )
+        )
+    raw = hardware.memory()
+    return Everything(
+        settings=now.settings,
+        defaults=settings.Settings(),
+        abilities=now.abilities,
+        notes=notes(now.settings, now.situation),
+        engine=_engine(now.settings, now.engine),
+        engine_build=build.kind if build else None,
+        strata=engines.strata_installed(),
+        model_file=now.situation.model.file if now.situation.model else None,
+        models=options,
+        plan=now.situation.engine,
+        memory={
+            "ram_free": raw.ram_free,
+            "ram_total": raw.ram_total,
+            "gpu_free": raw.gpu_free,
+            "gpu_total": raw.gpu_total,
+        },
+        data_dir=str(data_dir()),
+        models_dir=str(engines.models_dir()),
+        key_place="file" if secrets_store.uses_file() else "keyring",
+    )
+
+
+@router.patch("/settings")
+async def change_settings(patch: dict[str, Any]) -> Everything:
+    """Save some changes and return what everything comes to with them."""
+    unknown = set(patch) - set(settings.Settings.model_fields)
+    if unknown:
+        raise HTTPException(422, f"There is no setting called {', '.join(sorted(unknown))}.")
+    try:
+        saved = settings.change(patch)
+    except ValidationError as error:
+        problem = error.errors()[0]
+        raise HTTPException(422, f"{problem['loc'][0]}: {problem['msg']}") from error
+    if saved.engine_source == "external":
+        engines.stop()  # only one engine at a time
+    return await read_settings()
+
+
+class StartRequest(BaseModel):
+    model_file: str | None = None
+
+
+@router.post("/engine/start", status_code=202)
+def start_engine(body: StartRequest) -> EnginePlan:
+    try:
+        return engines.start(body.model_file)
+    except engines.EngineBusy as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@router.post("/engine/stop", status_code=202)
+def stop_engine() -> dict[str, bool]:
+    if not engines.managed():
+        raise HTTPException(
+            409,
+            "Marmalade didn't start this engine, so it won't stop it. Stop it where you "
+            "started it.",
+        )
+    engines.stop()
+    return {"stopped": True}

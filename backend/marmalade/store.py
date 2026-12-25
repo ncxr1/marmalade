@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Saving and loading conversations."""
 
+import json
 import sqlite3
 import uuid
 from datetime import UTC, datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 DEFAULT_TITLE = "New chat"
+Mode = Literal["chat", "finance"]
+Place = Literal["", "money", "portfolio"]  # the page a conversation belongs to
 
 
 class Message(BaseModel):
@@ -15,12 +19,16 @@ class Message(BaseModel):
     role: str
     content: str
     reasoning: str
+    steps: list[dict[str, Any]]  # what was looked up for it, see agent.Step
+    figures: dict[str, Any] | None  # how its figures checked out
     created_at: str
 
 
 class Conversation(BaseModel):
     id: str
     title: str
+    mode: str
+    place: str
     created_at: str
     updated_at: str
 
@@ -34,27 +42,37 @@ def _now() -> str:
 
 
 def _conversation(row: sqlite3.Row) -> Conversation:
-    return Conversation(
-        id=row["id"],
-        title=row["title"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
+    return Conversation(**{key: row[key] for key in Conversation.model_fields})
 
 
-def create_conversation(conn: sqlite3.Connection) -> Conversation:
-    now = _now()
+def create_conversation(
+    conn: sqlite3.Connection, mode: Mode = "chat", place: Place = ""
+) -> Conversation:
     conversation_id = uuid.uuid4().hex
+    now = _now()
     with conn:
         conn.execute(
-            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (conversation_id, DEFAULT_TITLE, now, now),
+            "INSERT INTO conversations (id, title, mode, place, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (conversation_id, DEFAULT_TITLE, mode, place, now, now),
         )
-    return Conversation(id=conversation_id, title=DEFAULT_TITLE, created_at=now, updated_at=now)
+    return Conversation(
+        id=conversation_id, title=DEFAULT_TITLE, mode=mode, place=place,
+        created_at=now, updated_at=now,
+    )  # fmt: skip
 
 
-def list_conversations(conn: sqlite3.Connection) -> list[Conversation]:
-    rows = conn.execute("SELECT * FROM conversations ORDER BY updated_at DESC").fetchall()
+def list_conversations(conn: sqlite3.Connection, search: str = "") -> list[Conversation]:
+    if not search:
+        rows = conn.execute("SELECT * FROM conversations ORDER BY updated_at DESC").fetchall()
+    else:
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = conn.execute(
+            "SELECT * FROM conversations c WHERE title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 "
+            "FROM messages WHERE conversation_id = c.id AND content LIKE ? ESCAPE '\\') "
+            "ORDER BY updated_at DESC",
+            (f"%{escaped}%", f"%{escaped}%"),
+        ).fetchall()
     return [_conversation(row) for row in rows]
 
 
@@ -69,9 +87,7 @@ def get_conversation(conn: sqlite3.Connection, conversation_id: str) -> Conversa
 
 def get_messages(conn: sqlite3.Connection, conversation_id: str) -> list[Message]:
     rows = conn.execute(
-        "SELECT id, role, content, reasoning, created_at FROM messages "
-        "WHERE conversation_id = ? ORDER BY id",
-        (conversation_id,),
+        "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (conversation_id,)
     ).fetchall()
     return [
         Message(
@@ -79,16 +95,22 @@ def get_messages(conn: sqlite3.Connection, conversation_id: str) -> list[Message
             role=row["role"],
             content=row["content"],
             reasoning=row["reasoning"],
+            steps=json.loads(row["steps"]),
+            figures=json.loads(row["figures"]) if row["figures"] else None,
             created_at=row["created_at"],
         )
         for row in rows
     ]
 
 
-def rename_conversation(conn: sqlite3.Connection, conversation_id: str, title: str) -> bool:
+def change_conversation(
+    conn: sqlite3.Connection, conversation_id: str, title: str | None, mode: Mode | None
+) -> bool:
     with conn:
         cursor = conn.execute(
-            "UPDATE conversations SET title = ? WHERE id = ?", (title, conversation_id)
+            "UPDATE conversations SET title = coalesce(?, title), mode = coalesce(?, mode) "
+            "WHERE id = ?",
+            (title, mode, conversation_id),
         )
     return cursor.rowcount > 0
 
@@ -99,21 +121,35 @@ def delete_conversation(conn: sqlite3.Connection, conversation_id: str) -> bool:
     return cursor.rowcount > 0
 
 
+def delete_from(conn: sqlite3.Connection, conversation_id: str, message_id: int) -> None:
+    """Drop a message and everything after it."""
+    with conn:
+        conn.execute(
+            "DELETE FROM messages WHERE conversation_id = ? AND id >= ?",
+            (conversation_id, message_id),
+        )
+
+
 def add_message(
     conn: sqlite3.Connection,
     conversation_id: str,
     role: str,
     content: str,
     reasoning: str = "",
-) -> int:
+    steps: list[dict[str, Any]] | None = None,
+    figures: dict[str, Any] | None = None,
+) -> int | None:
+    """Save a message. None if the conversation was deleted in the meantime."""
     now = _now()
     with conn:
+        if not conn.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id)
+        ).rowcount:
+            return None
         cursor = conn.execute(
-            "INSERT INTO messages (conversation_id, role, content, reasoning, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (conversation_id, role, content, reasoning, now),
-        )
-        conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))
-    message_id = cursor.lastrowid
-    assert message_id is not None
-    return message_id
+            "INSERT INTO messages (conversation_id, role, content, reasoning, steps, figures, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (conversation_id, role, content, reasoning, json.dumps(steps or [], default=str),
+             json.dumps(figures) if figures else None, now),
+        )  # fmt: skip
+    return cursor.lastrowid

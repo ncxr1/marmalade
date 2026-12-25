@@ -10,12 +10,16 @@ import shutil
 import signal
 import socket
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from marmalade import settings
+from marmalade import hardware, settings
 from marmalade.config import data_dir
+from marmalade.gguf import model_facts
+from marmalade.plan import EnginePlan, Model, plan_engine
 
 STOP_TIMEOUT = 20.0
 
@@ -25,35 +29,63 @@ class EngineBusy(Exception):
 
 
 @dataclass
-class ModelFile:
-    file: str
-    name: str
-    size: int
-
-
-@dataclass
 class LlamaBuild:
     binary: Path
     libraries: list[Path]
     kind: str
 
 
+@dataclass(frozen=True)
+class Running:
+    """What the engine Marmalade started was started with."""
+
+    model: str
+    context: int
+    gpu_layers: int
+    device: str
+    url: str
+    needed: int  # MiB of memory it takes
+
+
 _process: subprocess.Popen[bytes] | None = None
-_started: dict[str, str] = {}
+_running: Running | None = None
+_lock = threading.RLock()
+_last_used = 0.0
+
+
+def touch() -> None:
+    """Note that the engine is in use, for stopping it when idle."""
+    global _last_used
+    _last_used = time.monotonic()
+
+
+def stop_if_idle(minutes: int) -> bool:
+    """Stop an engine that nothing used for a while, to give its memory back."""
+    if not minutes or not managed() or time.monotonic() - _last_used < minutes * 60:
+        return False
+    stop()
+    return True
 
 
 def models_dir() -> Path:
     return data_dir() / "models"
 
 
-def list_models() -> list[ModelFile]:
+def list_models() -> list[Model]:
     folder = models_dir()
     if not folder.is_dir():
         return []
     return [
-        ModelFile(file=path.name, name=path.stem, size=path.stat().st_size)
+        Model(file=path.name, name=path.stem, size=path.stat().st_size, facts=model_facts(path))
         for path in sorted(folder.glob("*.gguf"))
     ]
+
+
+def chosen_model(chosen: settings.Settings) -> Model | None:
+    """The model that is set, or the only one there is."""
+    models = list_models()
+    match = next((m for m in models if m.file == chosen.model_file), None)
+    return match or (models[0] if len(models) == 1 else None)
 
 
 def find_llama() -> LlamaBuild | None:
@@ -72,15 +104,8 @@ def find_llama() -> LlamaBuild | None:
     return None
 
 
-def strata_problem() -> str | None:
-    """Why Strata cannot be started, or None if it can."""
-    if shutil.which("strata") is None and not (Path.home() / ".local/bin/strata").is_file():
-        return "Strata is not installed."
-    return "Strata has no model set up yet. Finish its setup, then it can be started here."
-
-
-def _port() -> int:
-    parsed = urlparse(settings.load().engine_url)
+def _port(url: str) -> int:
+    parsed = urlparse(url)
     return parsed.port or (443 if parsed.scheme == "https" else 80)
 
 
@@ -92,6 +117,10 @@ def _port_in_use(port: int) -> bool:
 
 def managed() -> bool:
     return _process is not None and _process.poll() is None
+
+
+def running() -> Running | None:
+    return _running if managed() else None
 
 
 def log_path() -> Path:
@@ -109,101 +138,47 @@ def exit_problem() -> str | None:
     return "The engine stopped on its own. " + " ".join(tail)
 
 
-def current() -> dict[str, str]:
-    return dict(_started) if managed() else {}
-
-
-def _free_vram_mib() -> int | None:
-    nvidia = shutil.which("nvidia-smi")
-    if nvidia is None:
+def restart_reason(chosen: settings.Settings) -> str | None:
+    """Why the running engine no longer matches the settings, or None if it does."""
+    live = running()
+    if live is None:
         return None
-    try:
-        out = subprocess.run(
-            [nvidia, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        ).stdout
-        return int(out.strip().splitlines()[0])
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+    if chosen.engine_source == "external":
         return None
-
-
-def _available_ram_mib() -> int | None:
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    except (OSError, ValueError):
-        return None
-    return None
-
-
-def fit_problem(model: ModelFile, device: str) -> str | None:
-    """A warning if the model clearly will not fit in free memory, else None."""
-    needed = int(model.size / 1024 / 1024 * 1.25)
-    if device == "gpu":
-        free = _free_vram_mib()
-        if free is not None and needed > free:
-            return (
-                f"{model.name} needs about {needed} MiB of graphics memory and only {free} MiB "
-                "is free. Choose a smaller model or run it on the CPU."
-            )
-    else:
-        free = _available_ram_mib()
-        if free is not None and needed > free:
-            return f"{model.name} needs about {needed} MiB of memory and only {free} MiB is free."
+    if chosen.model_file and chosen.model_file != live.model:
+        return "A different model is chosen."
+    if chosen.engine_url != live.url:
+        return "The engine address changed."
+    if chosen.device == "cpu" and live.device != "cpu":
+        return "It is still running on the graphics card."
+    if chosen.device == "gpu" and live.device == "cpu":
+        return "It is still running on the CPU."
+    model = chosen_model(chosen)
+    longest = model.facts.context if model and model.facts else None
+    if chosen.context:
+        wanted = min(chosen.context, longest) if longest else chosen.context
+        if wanted != live.context:
+            return "The conversation length changed."
     return None
 
 
 def stop() -> None:
     """Stop the engine Marmalade started, and wait until it has exited."""
-    global _process
-    process = _process
-    if process is None or process.poll() is not None:
-        _process = None
-        _started.clear()
-        return
-    process.terminate()
-    try:
-        process.wait(timeout=STOP_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        process.send_signal(signal.SIGKILL)
-        process.wait(timeout=5)
-    _process = None
-    _started.clear()
+    global _process, _running
+    with _lock:
+        process, _process, _running = _process, None, None
+        if process is None or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            process.send_signal(signal.SIGKILL)
+            process.wait(timeout=5)
 
 
-def start(engine: str, model_file: str, device: str) -> None:
-    """Start the chosen engine with the chosen model, replacing the one Marmalade started."""
-    global _process
-    if engine != "llama.cpp":
-        raise EngineBusy(strata_problem() or "That engine cannot be started yet.")
-    build = find_llama()
-    if build is None:
-        raise EngineBusy("llama.cpp is not installed in Marmalade's data folder.")
-    model = next((m for m in list_models() if m.file == model_file), None)
-    if model is None:
-        raise EngineBusy("That model file is not in the models folder.")
-    problem = fit_problem(model, device)
-    if problem:
-        raise EngineBusy(problem)
-
-    stop()
-    port = _port()
-    if _port_in_use(port):
-        raise EngineBusy(
-            f"Something else is already using port {port}, probably an engine you started "
-            "yourself. Stop it first, then try again."
-        )
-
-    environment = dict(os.environ)
-    libraries = [str(path) for path in build.libraries]
-    if environment.get("LD_LIBRARY_PATH"):
-        libraries.append(environment["LD_LIBRARY_PATH"])
-    environment["LD_LIBRARY_PATH"] = ":".join(libraries)
-    command = [
+def _command(build: LlamaBuild, model: Model, plan: EnginePlan, port: int) -> list[str]:
+    return [
         str(build.binary),
         "-m",
         str(models_dir() / model.file),
@@ -212,20 +187,71 @@ def start(engine: str, model_file: str, device: str) -> None:
         "--port",
         str(port),
         "-c",
-        "8192",
+        str(plan.context),
+        "-np",
+        "1",
         "--jinja",
         "-ngl",
-        "99" if device == "gpu" else "0",
+        str(plan.gpu_layers),
         "-t",
-        "8",
+        str(hardware.threads()),
     ]
-    with open(log_path(), "wb") as log:
-        _process = subprocess.Popen(
-            command, stdout=log, stderr=subprocess.STDOUT, env=environment, start_new_session=True
-        )
-    _started.update({"engine": engine, "model": model.file, "device": device})
 
-    saved = settings.load()
-    settings.save(
-        saved.model_copy(update={"engine": "llama.cpp", "model_file": model.file, "device": device})
-    )
+
+def start(model_file: str | None = None) -> EnginePlan:
+    """Start llama.cpp with the chosen model as planned from the settings, replacing the engine
+    Marmalade started before."""
+    global _process, _running
+    with _lock:
+        chosen = settings.load()
+        if model_file:
+            chosen = chosen.model_copy(update={"model_file": model_file})
+        if chosen.engine_source == "external" and not model_file:
+            raise EngineBusy("Marmalade is set to use an engine you run yourself.")
+        build = find_llama()
+        if build is None:
+            raise EngineBusy("llama.cpp is not installed in Marmalade's data folder.")
+        model = chosen_model(chosen)
+        if model_file and (model is None or model.file != model_file):
+            raise EngineBusy("That model file is not in the models folder.")
+        if model is None:
+            raise EngineBusy(
+                "Choose a model in Settings, Model."
+                if list_models()
+                else f"There is no model yet. Put a GGUF file in {models_dir()}."
+            )
+
+        stop()  # first, so the memory it held counts as free
+        plan = plan_engine(model, chosen, hardware.memory(fresh=True))
+        if not plan.fits:
+            raise EngineBusy(plan.problem or "That model does not fit.")
+        port = _port(chosen.engine_url)
+        if _port_in_use(port):
+            raise EngineBusy(
+                f"Something else is already using port {port}, probably an engine you started "
+                "yourself. Stop it, or tell Marmalade to use it in Settings, Engine."
+            )
+
+        environment = dict(os.environ)
+        libraries = [str(path) for path in build.libraries]
+        if environment.get("LD_LIBRARY_PATH"):
+            libraries.append(environment["LD_LIBRARY_PATH"])
+        environment["LD_LIBRARY_PATH"] = ":".join(libraries)
+        with open(log_path(), "wb") as log:
+            _process = subprocess.Popen(
+                _command(build, model, plan, port),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=environment,
+                start_new_session=True,
+            )
+        _running = Running(
+            model.file, plan.context, plan.gpu_layers, plan.device, chosen.engine_url, plan.needed
+        )
+        touch()
+        settings.change({"model_file": model.file, "engine_source": "managed"})
+        return plan
+
+
+def strata_installed() -> bool:
+    return shutil.which("strata") is not None or (Path.home() / ".local/bin/strata").is_file()

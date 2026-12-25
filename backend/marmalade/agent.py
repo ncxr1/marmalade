@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Answering one message: asking the model, running the tools it calls, and asking again until
+it has what it needs."""
+
+import difflib
+import json
+import re
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+import anyio.to_thread
+
+from marmalade import figures
+from marmalade.engine import Delta, Request
+from marmalade.tools import Json, Setup, Tool, ToolError, compact
+
+CHARS_PER_TOKEN = 3.2  # on the low side, because figures take more tokens than words
+ANSWER_NOW = "Answer my question now, using only the results above."
+WRITTEN_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*(?:</tool_call>|$)", re.DOTALL)
+
+
+@dataclass
+class Event:
+    """Something for the screen: see `reply_events` in chat.py for how each is sent."""
+
+    kind: str
+    data: Json
+
+
+@dataclass
+class Turn:
+    """One question and everything needed to answer it."""
+
+    url: str
+    system: str
+    history: list[Json]  # ends with the user's message
+    tools: dict[str, Tool]
+    setup: Setup
+    rounds: int
+    temperature: float
+    thinking: bool
+    context: int
+
+    # Filled in while it runs, so a stopped answer can still be saved.
+    content: str = ""
+    reasoning: str = ""
+    steps: list[Json] = field(default_factory=list[Json])
+    figures: Json | None = None
+
+
+Stream = Callable[[Request], AsyncIterator[Delta]]
+
+
+def tokens(value: Any) -> int:
+    text = value if isinstance(value, str) else compact(value)
+    return int(len(text) / CHARS_PER_TOKEN) + 4
+
+
+def reply_room(context: int, thinking: bool) -> int:
+    return max(512, min(8192 if thinking else 4096, context // (3 if thinking else 4)))
+
+
+def fit(messages: list[Json], room: int) -> tuple[list[Json], bool]:
+    """Keep the messages within `room` tokens. The oldest exchanges go first, and then the
+    oldest tool results of the current one are shortened. Returns whether any exchange went."""
+    system, rest = messages[0], messages[1:]
+    size = sum(tokens(m) for m in messages)
+    starts = [i for i, m in enumerate(rest) if m["role"] == "user"]
+    dropped = 0
+    for following in starts[1:]:
+        if size <= room:
+            break
+        size -= sum(tokens(m) for m in rest[dropped:following])
+        dropped = following
+    kept = [dict(m) for m in rest[dropped:]]
+    for message in kept[:-1]:
+        if size <= room:
+            break
+        if message["role"] == "tool" and len(message["content"]) > 400:
+            before = tokens(message)
+            message["content"] = message["content"][:300] + "\n(shortened)"
+            size -= before - tokens(message)
+    return [system, *kept], dropped > 0
+
+
+def past(role: str, content: str, steps: list[Json], keep_steps: bool) -> list[Json]:
+    """A saved message the way the engine expects it, with the lookups it was based on."""
+    done = [s for s in steps if s.get("result")] if keep_steps else []
+    if not done:
+        return [{"role": role, "content": content}]
+    calls = [
+        {"id": s["id"], "type": "function",
+         "function": {"name": s["name"], "arguments": compact(s.get("args") or {})}}
+        for s in done
+    ]  # fmt: skip
+    return [
+        {"role": "assistant", "content": "", "tool_calls": calls},
+        *({"role": "tool", "tool_call_id": s["id"], "content": s["result"]} for s in done),
+        {"role": role, "content": content},
+    ]
+
+
+@dataclass
+class Call:
+    id: str
+    name: str
+    raw: str  # the arguments as the model wrote them
+
+
+def _arguments(raw: str) -> Json:
+    try:
+        value: Any = json.loads(raw or "{}")
+        if isinstance(value, str):  # some models encode them twice
+            value = json.loads(value)
+    except ValueError as error:
+        raise ToolError(f"The arguments aren't valid JSON: {error}") from error
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ToolError("The arguments must be a JSON object.")
+    return cast(Json, value)
+
+
+def find_tool(name: str, tools: dict[str, Tool]) -> Tool | None:
+    """The tool a model means, allowing for small slips like GetSpending or get-spending."""
+    if name in tools:
+        return tools[name]
+    plain = re.sub(r"(?<=[a-z])(?=[A-Z])|[\s.\-]+", "_", name).lower().removeprefix("functions_")
+    if plain in tools:
+        return tools[plain]
+    close = difflib.get_close_matches(plain, tools, n=1, cutoff=0.82)
+    return tools[close[0]] if close else None
+
+
+def written_calls(content: str, tools: dict[str, Tool]) -> list[Call]:
+    """Calls a small model wrote out as text instead of making them."""
+    text = content.strip()
+    found = WRITTEN_CALL.findall(text)
+    if not found and text.startswith("{") and text.endswith("}"):
+        found = [text]
+    calls: list[Call] = []
+    for raw in found:
+        try:
+            value = cast(Json, json.loads(raw))
+            name, given = value["name"], value.get("arguments") or value.get("parameters")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if isinstance(name, str) and find_tool(name, tools):
+            calls.append(Call("", name, given if isinstance(given, str) else compact(given or {})))
+    return calls
+
+
+async def _use(call: Call, turn: Turn, seen: set[str]) -> Json:
+    """Run one call and describe what happened. Never raises for a bad call."""
+    step: Json = {"id": call.id, "name": call.name, "args": {}, "ok": False, "view": None}
+    tool = find_tool(call.name, turn.tools)
+    try:
+        if tool is None:
+            raise ToolError(f"There is no tool {call.name}. There are: {', '.join(turn.tools)}.")
+        step["name"] = tool.name
+        args = step["args"] = _arguments(call.raw)
+        missing = [name for name in tool.required if not args.get(name)]
+        if missing and not (missing == ["symbols"] and args.get("symbol")):
+            raise ToolError(f"Missing: {', '.join(missing)}.")
+        key = tool.name + compact(dict(sorted(args.items())))
+        if key in seen:
+            step["repeat"] = True
+            raise ToolError("You already did exactly this. Use the result above.")
+        seen.add(key)
+        result = await anyio.to_thread.run_sync(tool.run, args, turn.setup)
+    except ToolError as error:
+        step["result"] = f"Error: {error}"
+        return step
+    except Exception as error:
+        step["result"] = f"Error: this tool failed ({type(error).__name__})."
+        return step
+    most = int(turn.context * 0.25 * CHARS_PER_TOKEN)
+    text = result.text
+    step.update(
+        ok=True,
+        result=text if len(text) <= most else text[:most] + "\n(cut, ask for less)",
+        view=result.view,
+    )
+    return step
+
+
+def _label(call: Call, tools: dict[str, Tool]) -> str:
+    tool = find_tool(call.name, tools)
+    if tool is None:
+        return "Looking something up"
+    try:
+        return tool.label(_arguments(call.raw))
+    except ToolError:
+        return tool.label({})
+
+
+async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
+    schemas = [tool.schema() for tool in turn.tools.values()]
+    reply = reply_room(turn.context, turn.thinking)
+    room = turn.context - reply - (tokens(schemas) if schemas else 0)
+    messages: list[Json] = [{"role": "system", "content": turn.system}, *turn.history]
+    seen: set[str] = set()
+    told_trimmed = asked_again = False
+    failures = round_number = 0
+    while True:
+        may_call = bool(schemas) and round_number < turn.rounds and failures < 3
+        messages, trimmed = fit(messages, room)
+        if trimmed and not told_trimmed:
+            told_trimmed = True
+            yield Event("trimmed", {})
+        request = Request(
+            turn.url, messages, turn.temperature, turn.thinking, reply, schemas, may_call
+        )
+        parts: dict[int, Call] = {}
+        cut_off = False
+        async for delta in stream(request):
+            for part in delta.tools:
+                call = parts.setdefault(part.index, Call("", "", ""))
+                call.id = part.id or call.id
+                call.name += part.name if part.name != call.name else ""
+                call.raw += part.arguments
+            cut_off = cut_off or delta.cut_off
+            if delta.content or delta.reasoning:
+                turn.content += delta.content
+                turn.reasoning += delta.reasoning
+                yield Event("delta", {"content": delta.content, "reasoning": delta.reasoning})
+        calls = [parts[i] for i in sorted(parts) if parts[i].name]
+        if not calls and may_call and (calls := written_calls(turn.content, turn.tools)):
+            turn.content = ""
+            yield Event("retract", {})
+        if calls and may_call:
+            if turn.content.strip():  # what it said before looking something up is working-out
+                turn.reasoning += ("\n" if turn.reasoning else "") + turn.content.strip() + "\n"
+                yield Event("aside", {"content": turn.content.strip()})
+            said, turn.content = turn.content, ""
+            round_number += 1
+            for number, call in enumerate(calls):
+                call.id = f"call{len(turn.steps) + number + 1}"
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": said,
+                    "tool_calls": [
+                        {"id": c.id, "type": "function",
+                         "function": {"name": c.name, "arguments": _valid(c.raw)}}
+                        for c in calls
+                    ],
+                }
+            )  # fmt: skip
+            worked = False
+            for call in calls:
+                label = _label(call, turn.tools)
+                yield Event("step", {"id": call.id, "name": call.name, "label": label})
+                step = await _use(call, turn, seen)
+                step["label"] = label
+                turn.steps.append(step)
+                worked = worked or step["ok"]
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": step["result"]}
+                )
+                yield Event("step", step)
+            failures = 0 if worked else failures + 1
+            continue
+        if not turn.content.strip() and turn.steps and not asked_again:
+            asked_again = True  # a small model sometimes goes quiet after a lookup
+            round_number = turn.rounds
+            messages.append({"role": "user", "content": ANSWER_NOW})
+            continue
+        if cut_off:
+            yield Event("cut_off", {})
+        break
+    if turn.tools and turn.content.strip():
+        checked = figures.count(turn.content)
+        if checked:
+            sources = [str(s["result"]) for s in turn.steps if s["ok"]]
+            sources += [str(m["content"]) for m in turn.history]
+            turn.figures = {
+                "checked": checked,
+                "missing": figures.unmatched(turn.content, sources),
+            }
+            yield Event("figures", turn.figures)
+
+
+def _valid(raw: str) -> str:
+    """Arguments that can go back to the engine, whose template expects valid JSON."""
+    try:
+        return compact(_arguments(raw))
+    except ToolError:
+        return "{}"

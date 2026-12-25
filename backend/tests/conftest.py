@@ -1,46 +1,68 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import chat
-from marmalade.engine import Delta, EngineError
+from marmalade import chat, hardware, settings
+from marmalade.engine import Delta, EngineError, Request
 from marmalade.main import app
+from marmalade.money import market
+
+Script = Callable[[list[list[Delta]]], list[Request]]
 
 
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Every test gets its own empty data folder."""
+    """Every test gets its own empty data folder, never the real keyring, engine or market."""
     monkeypatch.setenv("MARMALADE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MARMALADE_KEYRING", "file")
+    monkeypatch.setenv("MARMALADE_ENGINE_URL", "http://127.0.0.1:9/v1")
+    roomy = hardware.Memory(ram_free=16000, ram_total=16000, gpu_free=6000, gpu_total=6000)
+
+    def memory(fresh: bool = False) -> hardware.Memory:
+        return roomy
+
+    def offline() -> None:
+        raise AssertionError("A test tried to reach the market")
+
+    monkeypatch.setattr(hardware, "memory", memory)
+    monkeypatch.setattr(market, "_library", offline)
     return tmp_path
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
 @pytest.fixture
-def fake_engine(monkeypatch: pytest.MonkeyPatch) -> list[list[dict[str, str]]]:
-    """Replace the engine with one that answers 'Hello there'. Returns the requests it saw."""
-    seen: list[list[dict[str, str]]] = []
+def script(monkeypatch: pytest.MonkeyPatch) -> Script:
+    """Replace the engine with one that gives these answers in order. Returns what it was sent."""
+    settings.change({"engine_source": "external"})
+    seen: list[Request] = []
 
-    async def stream(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
-        seen.append(messages)
-        yield Delta(reasoning="Thinking. ")
-        yield Delta(content="Hello ")
-        yield Delta(content="there")
+    def use(answers: list[list[Delta]]) -> list[Request]:
+        waiting = iter(answers)
 
-    monkeypatch.setattr(chat, "stream_chat", stream)
-    return seen
+        async def stream(request: Request) -> AsyncIterator[Delta]:
+            seen.append(request)
+            for delta in next(waiting):
+                yield delta
+
+        monkeypatch.setattr(chat, "stream_chat", stream)
+        return seen
+
+    return use
 
 
 @pytest.fixture
 def broken_engine(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def stream(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
+    settings.change({"engine_source": "external"})
+
+    async def stream(request: Request) -> AsyncIterator[Delta]:
         raise EngineError("Can't reach the engine")
         yield Delta()  # pragma: no cover
 

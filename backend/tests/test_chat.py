@@ -8,9 +8,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import chat, store
+from marmalade import chat, settings, store
 from marmalade.db import connect
-from marmalade.engine import Delta, parse_chunk
+from marmalade.engine import Delta, EngineError, Request, ToolPart, parse_chunk, parse_props
+from tests.conftest import Script
 
 
 def read_events(text: str) -> list[tuple[str, dict[str, Any]]]:
@@ -44,13 +45,22 @@ def test_conversations_can_be_created_listed_renamed_and_deleted(client: TestCli
     assert client.delete(f"/api/conversations/{conversation_id}").status_code == 404
 
 
-def test_reply_streams_and_is_saved(
-    client: TestClient, fake_engine: list[list[dict[str, str]]]
-) -> None:
+HELLO = [Delta(reasoning="Thinking. "), Delta(content="Hello "), Delta(content="there")]
+
+
+def send(client: TestClient, conversation_id: str, text: str, **more: Any) -> list[Any]:
+    response = client.post(
+        f"/api/conversations/{conversation_id}/messages", json={"content": text, **more}
+    )
+    assert response.status_code == 200
+    return [e for e in read_events(response.text) if e[0] != "status"]
+
+
+def test_reply_streams_and_is_saved(client: TestClient, script: Script) -> None:
+    seen = script([HELLO])
     conversation_id = new_conversation(client)
 
-    response = client.post(f"/api/conversations/{conversation_id}/messages", json={"content": "Hi"})
-    events = read_events(response.text)
+    events = send(client, conversation_id, "Hi")
 
     assert [name for name, _ in events] == ["delta", "delta", "delta", "done"]
     assert "".join(data["content"] for name, data in events if name == "delta") == "Hello there"
@@ -61,29 +71,64 @@ def test_reply_streams_and_is_saved(
         ("user", "Hi"),
         ("assistant", "Hello there"),
     ]
-    assert conversation["messages"][1]["reasoning"] == "Thinking. "
-    assert fake_engine[0][0]["role"] == "system"
-    assert fake_engine[0][-1] == {"role": "user", "content": "Hi"}
+    assert conversation["messages"][1]["reasoning"] == "Thinking."
+    assert seen[0].messages[0]["role"] == "system"
+    assert seen[0].messages[-1] == {"role": "user", "content": "Hi"}
+    assert seen[0].tools == []  # plain chat can't look at the user's money
 
 
-def test_history_is_sent_to_the_engine(
-    client: TestClient, fake_engine: list[list[dict[str, str]]]
-) -> None:
+def test_history_is_sent_to_the_engine(client: TestClient, script: Script) -> None:
+    seen = script([HELLO, HELLO])
     conversation_id = new_conversation(client)
-    client.post(f"/api/conversations/{conversation_id}/messages", json={"content": "First"})
-    client.post(f"/api/conversations/{conversation_id}/messages", json={"content": "Second"})
+    send(client, conversation_id, "First")
+    send(client, conversation_id, "Second")
 
-    roles = [m["role"] for m in fake_engine[1]]
-    assert roles == ["system", "user", "assistant", "user"]
+    assert [m["role"] for m in seen[1].messages] == ["system", "user", "assistant", "user"]
+
+
+def test_editing_a_message_drops_what_came_after(client: TestClient, script: Script) -> None:
+    script([HELLO, HELLO, HELLO])
+    conversation_id = new_conversation(client)
+    send(client, conversation_id, "First")
+    send(client, conversation_id, "Second")
+    first = client.get(f"/api/conversations/{conversation_id}").json()["messages"][0]["id"]
+
+    send(client, conversation_id, "First, better", replaces=first)
+    after = client.get(f"/api/conversations/{conversation_id}").json()
+    assert [m["content"] for m in after["messages"]] == ["First, better", "Hello there"]
+    assert after["title"] == "First, better"
+
+
+def test_retry_answers_the_last_question_again(client: TestClient, script: Script) -> None:
+    script([HELLO, [Delta(content="Second try")]])
+    conversation_id = new_conversation(client)
+    assert client.post(f"/api/conversations/{conversation_id}/retry").status_code == 409
+    send(client, conversation_id, "Hi")
+    client.post(f"/api/conversations/{conversation_id}/retry")
+    messages = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
+    assert [m["content"] for m in messages] == ["Hi", "Second try"]
+
+
+def test_search_looks_in_titles_and_messages(client: TestClient, script: Script) -> None:
+    script([HELLO, HELLO])
+    one, two = new_conversation(client), new_conversation(client)
+    send(client, one, "About rent 100%")
+    send(client, two, "Something else")
+
+    def found(text: str) -> list[str]:
+        response = client.get("/api/conversations", params={"search": text})
+        return [c["id"] for c in response.json()]
+
+    assert found("rent") == [one]
+    assert found("0%") == [one]
+    assert sorted(found("hello")) == sorted([one, two])
 
 
 def test_engine_error_is_reported_and_the_question_is_kept(
     client: TestClient, broken_engine: None
 ) -> None:
     conversation_id = new_conversation(client)
-    response = client.post(f"/api/conversations/{conversation_id}/messages", json={"content": "Hi"})
-
-    assert read_events(response.text) == [("error", {"message": "Can't reach the engine"})]
+    assert send(client, conversation_id, "Hi") == [("error", {"message": "Can't reach the engine"})]
     messages = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
     assert [m["role"] for m in messages] == ["user"]
 
@@ -104,7 +149,11 @@ def test_stopping_midway_keeps_what_was_written(
 ) -> None:
     conversation_id = new_conversation(client)
 
-    async def slow_stream(messages: list[dict[str, str]]) -> AsyncIterator[Delta]:
+    settings.change({"engine_source": "external"})
+    with closing(connect()) as conn:
+        store.add_message(conn, conversation_id, "user", "Hi")
+
+    async def slow_stream(request: Request) -> AsyncIterator[Delta]:
         yield Delta(content="Half an ans")
         await asyncio.sleep(60)
         yield Delta(content="wer")
@@ -112,15 +161,19 @@ def test_stopping_midway_keeps_what_was_written(
     monkeypatch.setattr(chat, "stream_chat", slow_stream)
 
     async def stop_after_first_event() -> None:
-        events = chat.reply_events(conversation_id, [{"role": "user", "content": "Hi"}])
-        assert "Half an ans" in await anext(events)
+        events = chat.reply_events(conversation_id)
+        while "Half an ans" not in await anext(events):
+            pass
         await events.aclose()  # what happens when the browser stops listening
 
     asyncio.run(stop_after_first_event())
 
     with closing(connect()) as conn:
         messages = store.get_messages(conn, conversation_id)
-    assert [(m.role, m.content) for m in messages] == [("assistant", "Half an ans")]
+    assert [(m.role, m.content) for m in messages] == [
+        ("user", "Hi"),
+        ("assistant", "Half an ans"),
+    ]
 
 
 def test_parse_chunk_reads_content_and_reasoning() -> None:
@@ -132,13 +185,11 @@ def test_parse_chunk_reads_content_and_reasoning() -> None:
     assert parse_chunk('{"choices":[]}') is None
 
 
-def test_data_survives_reconnecting(
-    client: TestClient, fake_engine: list[list[dict[str, str]]]
-) -> None:
-    conversation_id = new_conversation(client)
-    client.post(f"/api/conversations/{conversation_id}/messages", json={"content": "Remember me"})
+def test_data_survives_reconnecting(client: TestClient, script: Script) -> None:
+    script([HELLO])
+    send(client, new_conversation(client), "Remember me")
 
-    with TestClient(client.app) as second_client:  # a fresh start of the app, same data folder
+    with TestClient(client.app, base_url="http://127.0.0.1") as second_client:
         titles = [c["title"] for c in second_client.get("/api/conversations").json()]
     assert titles == ["Remember me"]
 
@@ -152,3 +203,47 @@ def test_model_name_comes_from_the_engine_models_answer() -> None:
     )
     assert parse_models({"data": [{"id": "/home/me/models/granite.gguf"}]}) == "granite"
     assert parse_models({"data": []}) is None
+
+
+def test_parse_chunk_reads_tool_calls_errors_and_length() -> None:
+    found = parse_chunk(
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":'
+        '{"name":"calculate","arguments":"{\\"exp"}}]}}]}'
+    )
+    assert found == Delta(tools=[ToolPart(0, "a", "calculate", '{"exp')])
+    ended = parse_chunk('{"choices":[{"delta":{},"finish_reason":"length"}]}')
+    assert ended is not None and ended.cut_off
+    with pytest.raises(EngineError, match="out of memory"):
+        parse_chunk('{"error":{"message":"out of memory"}}')
+
+
+def test_parse_props() -> None:
+    props = {"default_generation_settings": {"n_ctx": 8192}, "chat_template": "{{ tools }}"}
+    assert parse_props(props) == (8192, "{{ tools }}")
+    assert parse_props({}) == (None, None)
+
+
+def test_without_an_engine_the_answer_says_what_is_missing(client: TestClient) -> None:
+    events = send(client, new_conversation(client), "Hi")
+    assert events == [
+        ("error", {"message": "llama.cpp is not installed in Marmalade's data folder."})
+    ]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"host": "evil.example"},
+        {"origin": "https://evil.example"},
+        {"sec-fetch-site": "cross-site"},
+        {"origin": "null"},
+    ],
+)
+def test_other_websites_are_refused(client: TestClient, headers: dict[str, str]) -> None:
+    assert client.get("/api/money", headers=headers).status_code == 403
+    assert client.delete("/api/money/connection", headers=headers).status_code == 403
+
+
+def test_the_apps_own_page_is_allowed(client: TestClient) -> None:
+    headers = {"origin": "http://localhost:5173", "host": "localhost:8000"}
+    assert client.get("/api/health", headers=headers).status_code == 200

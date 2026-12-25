@@ -2,13 +2,14 @@
 import socket
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import engines
+from marmalade import chat, engines
+from marmalade.engine import Delta, Request
 
 FAKE_SERVER = """#!/usr/bin/env python3
 import http.server, json, signal, sys
@@ -46,8 +47,9 @@ def fake_llama(data_dir: Path, client: TestClient) -> Iterator[int]:
     (models / "small.gguf").write_bytes(b"x" * 1024)
     (models / "other.gguf").write_bytes(b"x" * 2048)
     port = free_port()
-    current = client.get("/api/settings").json()["settings"]
-    client.put("/api/settings", json={**current, "engine_url": f"http://127.0.0.1:{port}/v1"})
+    client.patch(
+        "/api/settings", json={"engine_url": f"http://127.0.0.1:{port}/v1", "device": "cpu"}
+    )
     yield port
     engines.stop()
 
@@ -63,24 +65,21 @@ def wait_for(client: TestClient, state: str) -> dict[str, object]:
 
 
 def start(client: TestClient, model: str) -> int:
-    return client.post(
-        "/api/engine/start", json={"engine": "llama.cpp", "model_file": model, "device": "cpu"}
-    ).status_code
+    return client.post("/api/engine/start", json={"model_file": model}).status_code
 
 
-def test_lists_models_and_engines(client: TestClient, fake_llama: int) -> None:
-    body = client.get("/api/engines").json()
+def test_lists_models_and_the_build(client: TestClient, fake_llama: int) -> None:
+    body = client.get("/api/settings").json()
     assert [m["file"] for m in body["models"]] == ["other.gguf", "small.gguf"]
-    llama, strata = body["engines"]
-    assert llama["ready"] is True
-    assert strata["ready"] is False
+    assert body["engine_build"] == "Vulkan"
+    assert body["model_file"] is None  # two models and none chosen
 
 
 def test_start_then_stop(client: TestClient, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
     status = wait_for(client, "running")
     assert status["model"] is not None and str(status["model"]).endswith("small")
-    assert client.get("/api/engines").json()["managed"] is True
+    assert client.get("/api/engine").json()["managed"] is True
     assert client.post("/api/engine/stop").status_code == 202
     wait_for(client, "stopped")
 
@@ -102,10 +101,7 @@ def test_refuses_when_something_else_holds_the_port(client: TestClient, fake_lla
     with socket.socket() as squatter:
         squatter.bind(("127.0.0.1", fake_llama))
         squatter.listen()
-        response = client.post(
-            "/api/engine/start",
-            json={"engine": "llama.cpp", "model_file": "small.gguf", "device": "cpu"},
-        )
+        response = client.post("/api/engine/start", json={"model_file": "small.gguf"})
     assert response.status_code == 409
     assert "already using port" in response.json()["detail"]
 
@@ -114,9 +110,56 @@ def test_will_not_stop_an_engine_it_did_not_start(client: TestClient, fake_llama
     assert client.post("/api/engine/stop").status_code == 409
 
 
-def test_unknown_model_and_strata_are_refused(client: TestClient, fake_llama: int) -> None:
+def test_an_unknown_model_is_refused(client: TestClient, fake_llama: int) -> None:
     assert start(client, "missing.gguf") == 409
-    response = client.post(
-        "/api/engine/start", json={"engine": "strata", "model_file": "small.gguf", "device": "cpu"}
-    )
-    assert response.status_code == 409
+
+
+def test_changed_settings_ask_for_a_restart(client: TestClient, fake_llama: int) -> None:
+    assert start(client, "small.gguf") == 202
+    assert wait_for(client, "running")["restart"] is None
+
+    def restart(patch: dict[str, object]) -> str | None:
+        return client.patch("/api/settings", json=patch).json()["engine"]["restart"]
+
+    assert restart({"temperature": 0.7}) is None
+    assert restart({"context": 4096}) == "The conversation length changed."
+    assert restart({"context": 0}) is None
+    assert restart({"model_file": "other.gguf"}) == "A different model is chosen."
+
+
+def test_a_message_starts_the_engine_with_the_settings(
+    client: TestClient, fake_llama: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stream(request: Request) -> AsyncIterator[Delta]:
+        yield Delta(content="Hi")
+
+    monkeypatch.setattr(chat, "stream_chat", stream)
+    client.patch("/api/settings", json={"model_file": "small.gguf"})
+    conversation = client.post("/api/conversations").json()["id"]
+    url = f"/api/conversations/{conversation}/messages"
+
+    text = client.post(url, json={"content": "Hello"}).text
+    assert "Loading the model" in text and "event: done" in text
+    live = engines.running()
+    assert live is not None and live.model == "small.gguf"
+
+    assert "Loading" not in client.post(url, json={"content": "Again"}).text
+    client.patch("/api/settings", json={"model_file": "other.gguf"})
+    assert "Loading" in client.post(url, json={"content": "And now"}).text
+    live = engines.running()
+    assert live is not None and live.model == "other.gguf"
+
+
+def test_using_another_engine_stops_ours(client: TestClient, fake_llama: int) -> None:
+    assert start(client, "small.gguf") == 202
+    client.patch("/api/settings", json={"engine_source": "external"})
+    assert not engines.managed()
+
+
+def test_an_idle_engine_is_stopped(client: TestClient, fake_llama: int) -> None:
+    assert start(client, "small.gguf") == 202
+    assert engines.stop_if_idle(5) is False
+    engines._last_used -= 301  # pyright: ignore[reportPrivateUsage]
+    assert engines.stop_if_idle(0) is False
+    assert engines.stop_if_idle(5) is True
+    assert not engines.managed()
