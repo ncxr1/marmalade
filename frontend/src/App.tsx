@@ -1,107 +1,251 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
-  createConversation,
+  changeConversation,
+  changeSettings,
   deleteConversation,
   getEngine,
+  getMoney,
+  getSettings,
   listConversations,
-  renameConversation,
 } from "./api";
-import type { Conversation, EngineStatus } from "./api";
-import { ChatView } from "./ChatView";
-import { SettingsPage } from "./SettingsPage";
-import type { Section } from "./settingsSections";
+import type { Conversation, Engine, Everything, Mode, MoneyOverview, Settings } from "./api";
+import { Chat } from "./Chat";
+import { ModelMenu } from "./ModelMenu";
+import { MoneyPage } from "./MoneyPage";
+import { PortfolioPage } from "./PortfolioPage";
+import { Hidden } from "./privacy";
+import { useRoute } from "./route";
+import type { Route } from "./route";
+import { SettingsContext } from "./settingsContext";
+import type { Section, SettingsStore } from "./settingsContext";
+import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar } from "./Sidebar";
+import { forget, onChatChanged } from "./threads";
+import { IconButton } from "./ui";
+
+const SUGGESTIONS: Record<Mode, string[]> = {
+  chat: ["Explain how index funds work", "Help me write a difficult email", "Give me a simple dinner idea"],
+  finance: ["How is this month going?", "What did I spend on food last month?", "How are my investments doing?"],
+};
+
+const narrow = () => window.matchMedia("(max-width: 900px)").matches;
+
+function useSettingsStore(open: (section: Section) => void): SettingsStore {
+  const [all, setAll] = useState<Everything | null>(null);
+  const [engine, setEngine] = useState<Engine | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const take = useCallback((found: Everything) => {
+    setAll(found);
+    setEngine(found.engine);
+    setError(null);
+  }, []);
+  const refresh = useCallback(
+    () => getSettings().then(take).catch((caught: Error) => setError(caught.message)),
+    [take],
+  );
+  const change = useCallback(
+    async (patch: Partial<Settings>) => {
+      // Show the choice at once; the answer brings what else it changed.
+      setAll((now) => now && { ...now, settings: { ...now.settings, ...patch } });
+      try {
+        take(await changeSettings(patch));
+      } catch (caught) {
+        await refresh();
+        setError((caught as Error).message);
+      }
+    },
+    [refresh, take],
+  );
+
+  useEffect(() => void refresh(), [refresh]);
+  // Keep an eye on the engine while someone is looking, closer while a model loads.
+  const loading = engine?.state === "loading";
+  useEffect(() => {
+    const timer = setInterval(
+      () => {
+        if (document.hidden) return;
+        getEngine()
+          .then((found) => {
+            setEngine((now) => {
+              if (now && now.state !== found.state) void refresh();
+              return found;
+            });
+          })
+          .catch(() => undefined);
+      },
+      loading ? 1000 : 5000,
+    );
+    return () => clearInterval(timer);
+  }, [loading, refresh]);
+
+  return useMemo(
+    () => ({ all, engine, error, change, refresh, open }),
+    [all, engine, error, change, refresh, open],
+  );
+}
 
 export function App() {
+  const [route, setRoute] = useRoute();
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [engine, setEngine] = useState<EngineStatus>({
-    online: false,
-    model: null,
-    state: "stopped",
-    error: null,
-  });
-  const [page, setPage] = useState<"chat" | "settings">("chat");
-  const [section, setSection] = useState<Section>("general");
+  const [section, setSection] = useState<Section | null>(null);
+  const [sidebar, setSidebar] = useState(() => !narrow());
+  const [assistant, setAssistant] = useState(() => !narrow());
+  const [newMode, setNewMode] = useState<Mode | null>(null);
+  const [money, setMoney] = useState<MoneyOverview | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const store = useSettingsStore(setSection);
+  const settings = store.all?.settings;
 
-  const refresh = useCallback(async () => {
-    setConversations(await listConversations());
-  }, []);
-
-  const startNew = useCallback(async () => {
-    const created = await createConversation();
-    await refresh();
-    setActiveId(created.id);
-    setPage("chat");
-  }, [refresh]);
+  const refreshChats = useCallback(
+    () => listConversations().then(setConversations).catch((error: Error) => setProblem(error.message)),
+    [],
+  );
+  const refreshMoney = useCallback(
+    () =>
+      getMoney()
+        .then((found) => {
+          setMoney(found);
+          setProblem(null);
+        })
+        .catch((error: Error) => setProblem(error.message)),
+    [],
+  );
+  // The settings window shows the bank connection.
+  const settingsOpen = section !== null;
+  useEffect(() => {
+    if (settingsOpen) void refreshMoney();
+  }, [settingsOpen, refreshMoney]);
+  const moneyChanged = useCallback(() => {
+    void refreshMoney();
+    void store.refresh();
+  }, [refreshMoney, store]);
 
   useEffect(() => {
-    void (async () => {
-      const existing = await listConversations();
-      setConversations(existing);
-      if (existing.length > 0) setActiveId(existing[0].id);
-      else await startNew();
-    })();
-  }, [startNew]);
-
-  const checkEngine = useCallback(() => void getEngine().then(setEngine), []);
+    void refreshChats();
+    onChatChanged(() => void refreshChats());
+  }, [refreshChats]);
+  // The daily sync may have run since the page was last open, and prices may have moved.
+  const market = settings?.market_data;
+  useEffect(() => {
+    if (route.page === "money") void refreshMoney();
+  }, [route.page, market, refreshMoney]);
 
   useEffect(() => {
-    checkEngine();
-    // Look more often while a model is loading.
-    const timer = setInterval(checkEngine, engine.state === "loading" ? 1000 : 5000);
-    return () => clearInterval(timer);
-  }, [checkEngine, engine.state]);
+    if (!settings) return;
+    const root = document.documentElement;
+    if (settings.theme === "system") delete root.dataset.theme;
+    else root.dataset.theme = settings.theme;
+    localStorage.setItem("theme", settings.theme); // so that the next start has no flash
+  }, [settings]);
 
-  async function remove(id: string) {
-    await deleteConversation(id);
-    const remaining = await listConversations();
-    setConversations(remaining);
-    if (id === activeId) {
-      if (remaining.length > 0) setActiveId(remaining[0].id);
-      else await startNew();
-    }
-  }
+  const go = (to: Route) => {
+    if (to.page === "chat" && !to.id) setNewMode(null);
+    setRoute(to);
+    if (narrow()) setSidebar(false);
+  };
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.shiftKey && event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        setNewMode(null);
+        setRoute({ page: "chat", id: null });
+      } else if (event.key === ",") {
+        event.preventDefault();
+        setSection("general");
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [setRoute]);
+
+  const open = route.page === "chat" ? conversations.find((c) => c.id === route.id) : undefined;
+  const mode = open?.mode ?? newMode ?? settings?.default_mode ?? "chat";
+  const created = (id: string) => {
+    void refreshChats();
+    setRoute({ page: "chat", id });
+  };
+  const pageProps = {
+    conversations,
+    assistant,
+    onAssistant: setAssistant,
+    onChatCreated: () => void refreshChats(),
+    onExpand: (id: string) => setRoute({ page: "chat", id }),
+  };
 
   return (
-    <div className="app">
-      <Sidebar
-        conversations={conversations}
-        activeId={activeId}
-        settingsOpen={page === "settings"}
-        onSettings={() => setPage("settings")}
-        onSelect={(id) => {
-          setActiveId(id);
-          setPage("chat");
-        }}
-        onNew={() => void startNew()}
-        onRename={(id, title) => void renameConversation(id, title).then(refresh)}
-        onDelete={(id) => void remove(id)}
-      />
-      {page === "settings" && (
-        <SettingsPage
-          section={section}
-          onSection={setSection}
-          engine={engine}
-          onEngineChanged={checkEngine}
-        />
-      )}
-      {page === "chat" && activeId && (
-        <ChatView
-          key={activeId}
-          conversationId={activeId}
-          engine={engine}
-          title={conversations.find((c) => c.id === activeId)?.title ?? "New chat"}
-          onChanged={() => void refresh()}
-          onEngineChanged={checkEngine}
-          onSettings={() => {
-            setSection("llama.cpp");
-            setPage("settings");
-          }}
-        />
-      )}
-    </div>
+    <SettingsContext value={store}>
+      <Hidden value={settings?.hide_amounts ?? false}>
+        <div className={`app ${sidebar ? "" : "no-sidebar"}`}>
+          {sidebar && (
+            <>
+              <Sidebar
+                conversations={conversations}
+                route={route}
+                onRoute={go}
+                onHide={() => setSidebar(false)}
+                onSettings={() => setSection("general")}
+                onRename={(id, title) => void changeConversation(id, { title }).then(refreshChats)}
+                onDelete={(id) =>
+                  void deleteConversation(id).then(() => {
+                    forget(id);
+                    if (route.page === "chat" && route.id === id) go({ page: "chat", id: null });
+                    void refreshChats();
+                  })
+                }
+              />
+              <button type="button" className="shade" aria-label="Hide sidebar" onClick={() => setSidebar(false)} />
+            </>
+          )}
+          <div className="content">
+            {!sidebar && (
+              <IconButton icon="sidebar" label="Show sidebar" className="show-sidebar" onClick={() => setSidebar(true)} />
+            )}
+            {route.page === "chat" && (
+              <>
+                <header className="topbar">
+                  <ModelMenu />
+                </header>
+                <Chat
+                  key={route.id ?? "new"}
+                  id={route.id}
+                  mode={mode}
+                  greeting={mode === "finance" ? "What do you want to know about your money?" : "How can I help?"}
+                  suggestions={SUGGESTIONS}
+                  onMode={(next) => {
+                    if (!route.id) setNewMode(next);
+                    else setConversations((now) => now.map((c) => (c.id === route.id ? { ...c, mode: next } : c)));
+                  }}
+                  onCreated={created}
+                />
+              </>
+            )}
+            {route.page === "money" && (
+              <MoneyPage data={money} problem={problem} onChanged={moneyChanged} {...pageProps} />
+            )}
+            {route.page === "portfolio" && (
+              <PortfolioPage onMoney={() => go({ page: "money" })} onChanged={moneyChanged} {...pageProps} />
+            )}
+          </div>
+          {section && (
+            <SettingsDialog
+              section={section}
+              onSection={setSection}
+              onClose={() => setSection(null)}
+              connection={money?.connection ?? null}
+              onMoney={() => {
+                setSection(null);
+                go({ page: "money" });
+              }}
+              onMoneyChanged={moneyChanged}
+            />
+          )}
+        </div>
+      </Hidden>
+    </SettingsContext>
   );
 }

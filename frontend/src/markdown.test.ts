@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { parseBlocks } from "./markdown";
+import { closeBold, parseBlocks } from "./markdown";
 
 describe("parseBlocks", () => {
   it("reads headings, paragraphs and numbered lists", () => {
@@ -21,5 +21,22 @@ describe("parseBlocks", () => {
 
   it("handles a code block that has not closed yet while streaming", () => {
     expect(parseBlocks("```\nprint(1)")).toEqual([{ kind: "code", text: "print(1)" }]);
+  });
+
+  it("reads tables, quotes and rules", () => {
+    const blocks = parseBlocks("| Kind | Cost |\n|---|---:|\n| Rent | $5 |\n\n> Careful\n> now\n\n---");
+    expect(blocks).toEqual([
+      { kind: "table", head: ["Kind", "Cost"], right: [false, true], rows: [["Rent", "$5"]] },
+      { kind: "quote", text: "Careful\nnow" },
+      { kind: "rule" },
+    ]);
+  });
+});
+
+describe("closeBold", () => {
+  it("never shows the stars of bold text that is still arriving", () => {
+    expect(closeBold("It is **very imp")).toBe("It is **very imp**");
+    expect(closeBold("It is **")).toBe("It is ");
+    expect(closeBold("It is **done** now")).toBe("It is **done** now");
   });
 });

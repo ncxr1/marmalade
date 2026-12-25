@@ -2,9 +2,11 @@
 import type { ReactNode } from "react";
 
 // A small markdown renderer for chat replies: headings, bold, italics, inline code,
-// code blocks, and bullet or numbered lists. It builds React elements, never HTML strings.
+// code blocks, quotes, tables, links, and bullet or numbered lists. It builds React elements, never HTML
+// strings, and links only open web pages.
 
-const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\s][^*\n]*\*)/g;
+const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*[^*\s][^*\n]*\*)/g;
+const LINK = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/;
 
 export function renderInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
@@ -13,6 +15,14 @@ export function renderInline(text: string): ReactNode[] {
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return <code key={index}>{part.slice(1, -1)}</code>;
+    }
+    const link = LINK.exec(part);
+    if (link) {
+      return (
+        <a key={index} href={link[2]} target="_blank" rel="noreferrer">
+          {link[1]}
+        </a>
+      );
     }
     if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
       return <em key={index}>{part.slice(1, -1)}</em>;
@@ -24,12 +34,28 @@ export function renderInline(text: string): ReactNode[] {
 type Block =
   | { kind: "heading"; level: number; text: string }
   | { kind: "code"; text: string }
+  | { kind: "table"; head: string[]; rows: string[][]; right: boolean[] }
+  | { kind: "rule" }
+  | { kind: "quote"; text: string }
   | { kind: "list"; ordered: boolean; items: string[] }
   | { kind: "paragraph"; text: string };
 
 const HEADING = /^(#{1,4})\s+(.*)$/;
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const NUMBER = /^\s*\d+[.)]\s+(.*)$/;
+const QUOTE = /^\s*>\s?(.*)$/;
+const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
+const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .map((part) => part.trim());
+
+const startsTable = (lines: string[], index: number) =>
+  lines[index].includes("|") && (lines[index + 1] ?? "").includes("-") && DIVIDER.test(lines[index + 1] ?? "");
 
 export function parseBlocks(source: string): Block[] {
   const blocks: Block[] = [];
@@ -50,6 +76,33 @@ export function parseBlocks(source: string): Block[] {
       }
       index++; // the closing fence, if it has arrived yet
       blocks.push({ kind: "code", text: code.join("\n") });
+      continue;
+    }
+    if (startsTable(lines, index)) {
+      const head = cells(line);
+      const right = cells(lines[index + 1]).map((mark) => mark.endsWith(":"));
+      const rows: string[][] = [];
+      index += 2;
+      while (index < lines.length && lines[index].includes("|")) {
+        rows.push(head.map((_, i) => cells(lines[index])[i] ?? ""));
+        index++;
+      }
+      blocks.push({ kind: "table", head, rows, right });
+      continue;
+    }
+    if (RULE.test(line)) {
+      blocks.push({ kind: "rule" });
+      index++;
+      continue;
+    }
+    if (QUOTE.test(line)) {
+      const quote: string[] = [];
+      for (; index < lines.length; index++) {
+        const match = QUOTE.exec(lines[index]);
+        if (!match) break;
+        quote.push(match[1]);
+      }
+      blocks.push({ kind: "quote", text: quote.join("\n") });
       continue;
     }
     const heading = HEADING.exec(line);
@@ -82,8 +135,10 @@ export function parseBlocks(source: string): Block[] {
       index < lines.length &&
       lines[index].trim() !== "" &&
       !HEADING.test(lines[index]) &&
+      !QUOTE.test(lines[index]) &&
       !BULLET.test(lines[index]) &&
       !NUMBER.test(lines[index]) &&
+      !startsTable(lines, index) &&
       !lines[index].trimStart().startsWith("```")
     ) {
       paragraph.push(lines[index]);
@@ -94,10 +149,18 @@ export function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
-export function Markdown({ text }: { text: string }) {
+/** Closes bold text that is still being written, so that its stars never show. */
+export function closeBold(text: string): string {
+  const start = text.lastIndexOf("\n") + 1;
+  const line = text.slice(start);
+  if (line.split("**").length % 2 === 1) return text;
+  return /\*\*\s*$/.test(line) ? text.replace(/\*\*\s*$/, "") : `${text.trimEnd()}**`;
+}
+
+export function Markdown({ text, live = false }: { text: string; live?: boolean }) {
   return (
     <div className="markdown">
-      {parseBlocks(text).map((block, index) => {
+      {parseBlocks(live ? closeBold(text) : text).map((block, index) => {
         switch (block.kind) {
           case "heading": {
             const Tag = `h${Math.min(block.level + 1, 5)}` as "h2";
@@ -108,6 +171,37 @@ export function Markdown({ text }: { text: string }) {
               <pre key={index}>
                 <code>{block.text}</code>
               </pre>
+            );
+          case "rule":
+            return <hr key={index} />;
+          case "quote":
+            return <blockquote key={index}>{renderInline(block.text)}</blockquote>;
+          case "table":
+            return (
+              <div key={index} className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      {block.head.map((cell, i) => (
+                        <th key={i} className={block.right[i] ? "number" : undefined}>
+                          {renderInline(cell)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, r) => (
+                      <tr key={r}>
+                        {row.map((cell, i) => (
+                          <td key={i} className={block.right[i] ? "number" : undefined}>
+                            {renderInline(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             );
           case "list": {
             const Tag = block.ordered ? "ol" : "ul";

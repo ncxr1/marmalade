@@ -1,9 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { parseSSE } from "./sse";
 
+export type Mode = "chat" | "finance";
+export type Place = "" | "money" | "portfolio";
+export type Unit = "money" | "percent" | "number" | "text" | "big";
+export type Cell = string | number | null;
+
+export interface TableView {
+  type: "table";
+  title: string;
+  columns: string[];
+  rows: Cell[][];
+  units: Unit[];
+  sql?: string;
+}
+
+export interface ChartView {
+  type: "chart";
+  chart: "bar" | "line" | "stacked";
+  title: string;
+  labels: string[];
+  series: { name: string; values: number[] }[];
+  unit: Unit;
+  sql?: string;
+}
+
+export type StepView =
+  | TableView
+  | ChartView
+  | { type: "calc"; text: string }
+  | { type: "code"; code: string; output: string };
+
+export interface Step {
+  id: string;
+  name: string;
+  label: string;
+  args?: Record<string, unknown>;
+  ok?: boolean; // missing while it runs
+  repeat?: boolean;
+  result?: string;
+  view?: StepView | null;
+}
+
+export interface Figures {
+  checked: number;
+  missing: string[];
+}
+
 export interface Conversation {
   id: string;
   title: string;
+  mode: Mode;
+  place: Place;
   created_at: string;
   updated_at: string;
 }
@@ -13,6 +61,8 @@ export interface Message {
   role: "user" | "assistant";
   content: string;
   reasoning: string;
+  steps: Step[];
+  figures: Figures | null;
   created_at: string;
 }
 
@@ -20,137 +70,387 @@ export interface ConversationDetail extends Conversation {
   messages: Message[];
 }
 
-export interface Delta {
-  content: string;
-  reasoning: string;
+/** What the server said went wrong, in words meant for the user. */
+async function problem(response: Response): Promise<Error> {
+  try {
+    const detail = ((await response.json()) as { detail?: unknown }).detail;
+    if (typeof detail === "string") return new Error(detail);
+  } catch {
+    // not JSON
+  }
+  return new Error(`Marmalade had a problem (error ${response.status}).`);
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+const OFFLINE = "Marmalade isn't answering. Is it still running?";
+
+async function call(url: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error(OFFLINE, { cause: error });
+  }
+  if (!response.ok) throw await problem(response);
+  return response;
+}
+
+async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+  const response = await call(url, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
-const json = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body),
-});
+const query = (values: Record<string, string | number | undefined>) => {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== undefined && value !== "") params.set(name, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+};
 
-export const listConversations = () => request<Conversation[]>("/api/conversations");
-export const createConversation = () =>
-  request<Conversation>("/api/conversations", { method: "POST" });
+export const listConversations = (search = "") =>
+  request<Conversation[]>(`/api/conversations${query({ search })}`);
+export const createConversation = (mode: Mode, place: Place) =>
+  request<Conversation>("/api/conversations", "POST", { mode, place });
 export const getConversation = (id: string) =>
   request<ConversationDetail>(`/api/conversations/${id}`);
-export const renameConversation = (id: string, title: string) =>
-  request<{ title: string }>(`/api/conversations/${id}`, json("PATCH", { title }));
+export const changeConversation = (id: string, change: { title?: string; mode?: Mode }) =>
+  request<Conversation>(`/api/conversations/${id}`, "PATCH", change);
 export const deleteConversation = (id: string) =>
-  request<void>(`/api/conversations/${id}`, { method: "DELETE" });
+  request<void>(`/api/conversations/${id}`, "DELETE");
 
-export interface Settings {
-  temperature: number;
-  thinking: boolean;
-  system_prompt: string;
-  engine_url: string;
-}
+export type ReplyEvent =
+  | { event: "status"; data: { text: string } }
+  | { event: "delta"; data: { content: string; reasoning: string } }
+  | { event: "aside"; data: { content: string } }
+  | { event: "retract"; data: object }
+  | { event: "step"; data: Step }
+  | { event: "trimmed"; data: object }
+  | { event: "cut_off"; data: object }
+  | { event: "figures"; data: Figures }
+  | { event: "done"; data: { message_id: number | null } }
+  | { event: "error"; data: { message: string } };
 
-export interface SettingsView {
-  settings: Settings;
-  defaults: Settings;
-  data_dir: string;
-}
-
-export const getSettings = () => request<SettingsView>("/api/settings");
-export const saveSettings = (settings: Settings) =>
-  request<SettingsView>("/api/settings", json("PUT", settings));
-
-export interface EngineStatus {
-  online: boolean;
-  model: string | null;
-  state: "running" | "loading" | "stopped" | "failed";
-  error: string | null;
-}
-
-export async function getEngine(): Promise<EngineStatus> {
-  try {
-    return await request<EngineStatus>("/api/engine");
-  } catch {
-    return { online: false, model: null, state: "stopped", error: null };
+/** Send a message, or ask again with no body, and hand over each piece of the reply. */
+export async function streamReply(
+  id: string,
+  body: { content: string; replaces?: number } | null,
+  signal: AbortSignal,
+  onEvent: (event: ReplyEvent) => void,
+): Promise<void> {
+  const response = await call(`/api/conversations/${id}/${body ? "messages" : "retry"}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
+  });
+  if (!response.body) throw new Error(OFFLINE);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const parsed = parseSSE(buffer + decoder.decode(value, { stream: true }));
+    buffer = parsed.rest;
+    for (const event of parsed.events) onEvent(event as ReplyEvent);
   }
 }
 
-export interface EngineOption {
-  id: string;
-  name: string;
-  ready: boolean;
-  note: string | null;
+// --- Settings and the engine ---
+
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  hide_amounts: boolean;
+  default_mode: Mode;
+  reply_length: "short" | "normal" | "detailed";
+  instructions: string;
+  temperature: number;
+  thinking: boolean;
+  engine_source: "managed" | "external";
+  engine_url: string;
+  model_file: string | null;
+  device: "auto" | "gpu" | "cpu";
+  context: number;
+  start_on_open: boolean;
+  stop_when_idle: number;
+  market_data: boolean;
+  auto_sync: boolean;
+  code_tool: boolean;
+  tool_rounds: number;
+}
+
+export interface Note {
+  setting: keyof Settings;
+  kind: "info" | "warning";
+  text: string;
+  fix_label: string | null;
+  fix: Partial<Settings> | null;
+}
+
+export interface Engine {
+  state: "running" | "loading" | "stopped" | "failed";
+  model: string | null;
+  error: string | null;
+  managed: boolean;
+  context: number | null;
+  restart: string | null;
 }
 
 export interface ModelOption {
   file: string;
   name: string;
   size: number;
+  context: number | null;
+  tools: boolean | null;
+  thinking: boolean | null;
+  fits: boolean;
+  summary: string;
 }
 
-export interface EngineList {
-  engines: EngineOption[];
-  models: ModelOption[];
-  engine: string;
+export interface Everything {
+  settings: Settings;
+  defaults: Settings;
+  abilities: {
+    thinking: boolean;
+    tools: boolean;
+    market_data: boolean;
+    code_tool: boolean;
+    auto_sync: boolean;
+    context: number;
+  };
+  notes: Note[];
+  engine: Engine;
+  engine_build: string | null;
+  strata: boolean;
   model_file: string | null;
-  device: "gpu" | "cpu";
-  managed: boolean;
+  models: ModelOption[];
+  plan: { fits: boolean; device: string; context: number; needed: number; summary: string; problem: string | null } | null;
+  memory: Record<"ram_free" | "ram_total" | "gpu_free" | "gpu_total", number | null>;
+  data_dir: string;
+  models_dir: string;
+  key_place: "keyring" | "file";
 }
 
-export const listEngines = () => request<EngineList>("/api/engines");
+export const getSettings = () => request<Everything>("/api/settings");
+export const changeSettings = (patch: Partial<Settings>) =>
+  request<Everything>("/api/settings", "PATCH", patch);
+export const getEngine = () => request<Engine>("/api/engine");
+export const startEngine = () => request<unknown>("/api/engine/start", "POST", {});
+export const stopEngine = () => request<unknown>("/api/engine/stop", "POST");
 
-/** POST that turns the server's error message into a thrown Error. */
-async function act(url: string, body?: unknown): Promise<void> {
-  const response = await fetch(url, body === undefined ? { method: "POST" } : json("POST", body));
-  if (response.ok) return;
-  let message = `${response.status} ${response.statusText}`;
-  try {
-    const detail = ((await response.json()) as { detail?: unknown }).detail;
-    if (typeof detail === "string") message = detail;
-  } catch {
-    // keep the status line
-  }
-  throw new Error(message);
+// --- Money ---
+
+export type AccountKind = "cash" | "savings" | "credit" | "loan" | "investment" | "other";
+
+export interface Account {
+  id: number;
+  institution: string;
+  name: string;
+  kind: AccountKind;
+  currency: string;
+  balance: number;
+  available: number | null;
+  balance_date: string;
+  owed: boolean;
+  hidden: boolean;
 }
 
-export const startEngine = (engine: string, model_file: string, device: "gpu" | "cpu") =>
-  act("/api/engine/start", { engine, model_file, device });
-export const stopEngine = () => act("/api/engine/stop");
-
-/**
- * Send a message and hand each piece of the reply to `onDelta` as it arrives.
- * Resolves with an error message if the engine failed, or null on success.
- * Rejects with an AbortError when `signal` is aborted (the stop button).
- */
-export async function sendMessage(
-  conversationId: string,
-  content: string,
-  signal: AbortSignal,
-  onDelta: (delta: Delta) => void,
-): Promise<string | null> {
-  const response = await fetch(`/api/conversations/${conversationId}/messages`, {
-    ...json("POST", { content }),
-    signal,
-  });
-  if (!response.ok || !response.body) throw new Error(`${response.status} ${response.statusText}`);
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let error: string | null = null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const parsed = parseSSE(buffer + decoder.decode(value, { stream: true }));
-    buffer = parsed.rest;
-    for (const { event, data } of parsed.events) {
-      if (event === "delta") onDelta(data as Delta);
-      else if (event === "error") error = (data as { message: string }).message;
-    }
-  }
-  return error;
+export interface Connection {
+  kind: "simplefin" | "sample";
+  connected_at: string;
+  last_sync: string | null;
+  last_error: string | null;
+  notices: string[];
+  accounts: number;
 }
+
+export interface Point {
+  date: string;
+  value: number;
+}
+
+export interface Month {
+  month: string;
+  income: number;
+  spending: number;
+  categories: { category: string; amount: number }[];
+  partial: boolean;
+}
+
+export interface Recurring {
+  merchant: string;
+  category: string;
+  cadence: string;
+  amount: number;
+  monthly: number;
+  last: string;
+  next: string;
+  was: number | null;
+}
+
+export interface Budget {
+  category: string;
+  monthly: number;
+  spent: number;
+  left: number;
+}
+
+export interface MoneyOverview {
+  connection: Connection | null;
+  totals: {
+    net_worth: number;
+    cash: number;
+    invested: number;
+    owed: number;
+    currency: string;
+    other_currencies: string[];
+  };
+  accounts: Account[];
+  months: Month[];
+  pace: {
+    this_month: number;
+    last_month_same_day: number;
+    last_month: number;
+    comparable: boolean;
+  };
+  cash: Point[];
+  net_worth: Point[];
+  recurring: Recurring[];
+  budgets: Budget[];
+  notices: { kind: "budget" | "price" | "duplicate"; text: string; merchant: string | null }[];
+  categories: string[];
+  history_from: string | null;
+}
+
+export interface Transaction {
+  id: number;
+  date: string;
+  amount: number;
+  merchant: string;
+  description: string;
+  category: string;
+  pending: boolean;
+  account: string;
+  currency: string;
+}
+
+export interface TransactionFilter {
+  search: string;
+  category: string;
+  account?: number;
+  month: string;
+}
+
+export const getMoney = () => request<MoneyOverview>("/api/money");
+export const getTransactions = (filter: TransactionFilter, offset = 0, limit = 100) =>
+  request<{ items: Transaction[]; count: number; total: number }>(
+    `/api/money/transactions${query({ ...filter, offset, limit })}`,
+  );
+export const setCategory = (id: number, category: string, every: boolean) =>
+  request<{ changed: number }>(`/api/money/transactions/${id}`, "PATCH", { category, every });
+export const changeAccount = (
+  id: number,
+  change: Partial<Pick<Account, "name" | "kind" | "owed" | "hidden">>,
+) => request<unknown>(`/api/money/accounts/${id}`, "PATCH", change);
+export const setBudget = (category: string, monthly: number | null) =>
+  request<unknown>("/api/money/budgets", "PUT", { category, monthly });
+export const connectBank = (token: string) =>
+  request<Connection>("/api/money/connect", "POST", { token });
+export const syncBank = () => request<Connection>("/api/money/sync", "POST");
+export const disconnectBank = () => request<void>("/api/money/connection", "DELETE");
+export const loadSample = () => request<unknown>("/api/money/sample", "POST");
+
+// --- Portfolio ---
+
+export interface Position {
+  symbol: string;
+  name: string;
+  kind: string;
+  sector: string;
+  accounts: string[];
+  shares: number;
+  price: number | null;
+  value: number;
+  weight: number;
+  cost: number | null;
+  gain: number | null;
+  gain_rate: number | null;
+  day_change: number | null;
+  day_rate: number | null;
+}
+
+export interface Slice {
+  name: string;
+  value: number;
+  weight: number;
+}
+
+export interface Portfolio {
+  currency: string;
+  value: number;
+  cost: number | null;
+  gain: number | null;
+  gain_rate: number | null;
+  cost_coverage: number;
+  day_change: number | null;
+  day_rate: number | null;
+  positions: Position[];
+  by_kind: Slice[];
+  by_sector: Slice[];
+  by_account: Slice[];
+  top_weight: number;
+  top_five_weight: number;
+  prices: "live" | "last sync";
+  as_of: string | null;
+  accounts: Account[];
+}
+
+export interface TypedHolding {
+  id: number;
+  symbol: string;
+  name: string;
+  shares: number;
+  cost_per_share: number | null;
+  price: number | null;
+  account: string;
+}
+
+export interface PortfolioPageData {
+  portfolio: Portfolio;
+  typed: TypedHolding[];
+  market_data: boolean;
+  connection: Connection | null;
+}
+
+export interface PortfolioHistory {
+  portfolio: Point[];
+  benchmark: Point[];
+  covered: number;
+  change: number;
+  benchmark_change: number;
+  volatility: number;
+  beta: number | null;
+  worst_drop: number;
+}
+
+export type Period = "1m" | "3m" | "6m" | "1y" | "5y";
+
+export const getPortfolio = (refresh = false) =>
+  request<PortfolioPageData>(`/api/portfolio${refresh ? "?refresh=true" : ""}`);
+export const getPortfolioHistory = (period: Period) =>
+  request<PortfolioHistory | null>(`/api/portfolio/history?period=${period}`);
+export const addHolding = (holding: {
+  symbol: string;
+  shares: number;
+  cost_per_share?: number;
+  price?: number;
+}) => request<{ id: number }>("/api/portfolio/holdings", "POST", holding);
+export const removeHolding = (id: number) =>
+  request<void>(`/api/portfolio/holdings/${id}`, "DELETE");

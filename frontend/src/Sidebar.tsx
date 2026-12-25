@@ -1,30 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
 
+import { listConversations } from "./api";
 import type { Conversation } from "./api";
-import { ConfirmDialog } from "./ConfirmDialog";
-
-interface Props {
-  conversations: Conversation[];
-  activeId: string | null;
-  settingsOpen: boolean;
-  onSettings: () => void;
-  onSelect: (id: string) => void;
-  onNew: () => void;
-  onRename: (id: string, title: string) => void;
-  onDelete: (id: string) => void;
-}
+import { Icon } from "./icons";
+import type { IconName } from "./icons";
+import type { Route } from "./route";
+import { useBusy } from "./threads";
+import { Confirm, IconButton, Menu } from "./ui";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-function bucket(updated: string): string {
-  const startOfToday = new Date().setHours(0, 0, 0, 0);
-  const age = startOfToday - new Date(updated).getTime();
-  if (age < 0) return "Today";
-  if (age < DAY) return "Yesterday";
-  if (age < 7 * DAY) return "Previous 7 days";
-  if (age < 30 * DAY) return "Previous 30 days";
+export function bucket(updated: string, now = new Date()): string {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const time = new Date(updated).getTime();
+  if (time >= midnight) return "Today";
+  if (time >= midnight - DAY) return "Yesterday";
+  if (time >= midnight - 7 * DAY) return "Last 7 days";
+  if (time >= midnight - 30 * DAY) return "Last 30 days";
   return "Older";
 }
 
@@ -37,179 +30,181 @@ function group(conversations: Conversation[]): [string, Conversation[]][] {
   return [...groups];
 }
 
-function Icon({ children }: { children: ReactNode }) {
+function ChatRow({
+  chat,
+  active,
+  onOpen,
+  onRename,
+  onDelete,
+}: {
+  chat: Conversation;
+  active: boolean;
+  onOpen: () => void;
+  onRename: (title: string) => void;
+  onDelete: () => void;
+}) {
+  const [title, setTitle] = useState<string | null>(null);
+  const busy = useBusy(chat.id);
+  if (title !== null) {
+    const save = () => {
+      if (title.trim() && title.trim() !== chat.title) onRename(title.trim());
+      setTitle(null);
+    };
+    return (
+      <li>
+        <input
+          className="rename"
+          value={title}
+          autoFocus
+          aria-label="Chat name"
+          onChange={(event) => setTitle(event.target.value)}
+          onBlur={save}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") save();
+            if (event.key === "Escape") setTitle(null);
+          }}
+        />
+      </li>
+    );
+  }
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      <g fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
-        {children}
-      </g>
-    </svg>
+    <li className={active ? "active" : ""}>
+      <button type="button" className="row" onClick={onOpen} aria-current={active ? "page" : undefined} title={chat.title}>
+        <span>{chat.title}</span>
+        {busy && <i className="busy" aria-label="Writing" />}
+      </button>
+      <Menu label="More" align="right" button={<Icon name="more" size={16} />}>
+        {(close) => (
+          <>
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                close();
+                setTitle(chat.title);
+              }}
+            >
+              <Icon name="edit" size={16} />
+              <span>Rename</span>
+            </button>
+            <button
+              type="button"
+              className="menu-item danger"
+              onClick={() => {
+                close();
+                onDelete();
+              }}
+            >
+              <Icon name="trash" size={16} />
+              <span>Delete</span>
+            </button>
+          </>
+        )}
+      </Menu>
+    </li>
   );
 }
 
-const ICONS: Record<string, ReactNode> = {
-  chat: <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />,
-  search: (
-    <>
-      <circle cx="7" cy="7" r="4" />
-      <path d="m10 10 3.5 3.5" />
-    </>
-  ),
-  gear: (
-    <>
-      <path d="M13.34 6.67 L15.10 6.82 L15.10 9.18 L13.34 9.33 L12.71 10.84 L13.86 12.19 L12.19 13.86 L10.84 12.71 L9.33 13.34 L9.18 15.10 L6.82 15.10 L6.67 13.34 L5.16 12.71 L3.81 13.86 L2.14 12.19 L3.29 10.84 L2.66 9.33 L0.90 9.18 L0.90 6.82 L2.66 6.67 L3.29 5.16 L2.14 3.81 L3.81 2.14 L5.16 3.29 L6.67 2.66 L6.82 0.90 L9.18 0.90 L9.33 2.66 L10.84 3.29 L12.19 2.14 L13.86 3.81 L12.71 5.16Z" />
-      <circle cx="8" cy="8" r="2.1" />
-    </>
-  ),
-};
+interface Props {
+  conversations: Conversation[];
+  route: Route;
+  onRoute: (route: Route) => void;
+  onHide: () => void;
+  onSettings: () => void;
+  onRename: (id: string, title: string) => void;
+  onDelete: (id: string) => void;
+}
 
-export function Sidebar({
-  conversations,
-  activeId,
-  settingsOpen,
-  onSettings,
-  onSelect,
-  onNew,
-  onRename,
-  onDelete,
-}: Props) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
+export function Sidebar({ conversations, route, onRoute, onHide, onSettings, onRename, onDelete }: Props) {
   const [deleting, setDeleting] = useState<Conversation | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState<string | null>(null);
+  const [found, setFound] = useState<Conversation[]>([]);
+  const wanted = search?.trim() ?? "";
 
-  function finishRename(id: string, save: boolean) {
-    setEditing(null);
-    if (save && title.trim()) onRename(id, title.trim());
-  }
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void listConversations(wanted).then((result) => current && setFound(result));
+    }, 150);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [wanted, conversations]);
 
-  const needle = query.trim().toLowerCase();
-  const shown = needle ? conversations.filter((c) => c.title.toLowerCase().includes(needle)) : conversations;
-
-  const brand = (
-    <div className="brand">
-      <img src="/logo.svg" alt="" width={22} height={22} />
-      <strong>Marmalade</strong>
-    </div>
+  const shown = wanted ? found : conversations;
+  const link = (icon: IconName, name: string, to: Route, active: boolean) => (
+    <button type="button" className={`row ${active ? "active" : ""}`} onClick={() => onRoute(to)} aria-current={active ? "page" : undefined}>
+      <Icon name={icon} />
+      <span>{name}</span>
+    </button>
   );
 
   return (
     <aside className="sidebar">
-      {brand}
-      <nav className="menu">
-        <button onClick={onNew}>
-          <Icon>{ICONS.chat}</Icon>
-          New chat
-        </button>
-        <button
-          onClick={() => {
-            setSearching((open) => !open);
-            setQuery("");
-          }}
-        >
-          <Icon>{ICONS.search}</Icon>
-          Search
-        </button>
-        {searching && (
-          <input
-            className="search"
-            autoFocus
-            placeholder="Search chats"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setSearching(false);
-                setQuery("");
-              }
-            }}
-          />
+      <header>
+        <img src="/logo.svg" alt="Marmalade" width={26} height={26} />
+        <IconButton icon="sidebar" label="Hide sidebar" onClick={onHide} />
+      </header>
+      <nav>
+        {link("edit", "New chat", { page: "chat", id: null }, route.page === "chat" && !route.id)}
+        {search === null ? (
+          <button type="button" className="row" onClick={() => setSearch("")}>
+            <Icon name="search" />
+            <span>Search chats</span>
+          </button>
+        ) : (
+          <label className="search">
+            <Icon name="search" />
+            <input
+              type="text"
+              value={search}
+              autoFocus
+              placeholder="Search chats"
+              aria-label="Search chats"
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => event.key === "Escape" && setSearch(null)}
+            />
+            <IconButton icon="close" label="Close search" size={14} onClick={() => setSearch(null)} />
+          </label>
         )}
-        <button className={settingsOpen ? "active" : ""} onClick={onSettings}>
-          <Icon>{ICONS.gear}</Icon>
-          Settings
-        </button>
+        {link("money", "Money", { page: "money" }, route.page === "money")}
+        {link("portfolio", "Portfolio", { page: "portfolio" }, route.page === "portfolio")}
       </nav>
-      <nav className="history">
-        {group(shown).map(([label, items]) => (
-          <section key={label}>
-            <h2>{label}</h2>
+      <div className="history">
+        {group(shown).map(([name, chats]) => (
+          <section key={name}>
+            <h2>{name}</h2>
             <ul>
-              {items.map((c) => (
-                <li key={c.id} className={c.id === activeId && !settingsOpen ? "active" : ""}>
-                  {editing === c.id ? (
-                    <input
-                      autoFocus
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      onBlur={() => finishRename(c.id, false)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") finishRename(c.id, true);
-                        if (event.key === "Escape") finishRename(c.id, false);
-                      }}
-                    />
-                  ) : (
-                    <>
-                      <button className="title" onClick={() => onSelect(c.id)} title={c.title}>
-                        {c.title}
-                      </button>
-                      <span className="actions">
-                        <button
-                          aria-label={`Rename ${c.title}`}
-                          title="Rename"
-                          onClick={() => {
-                            setTitle(c.title);
-                            setEditing(c.id);
-                          }}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                            <path
-                              d="M2.5 13.5 3 10l7.6-7.6a1.4 1.4 0 0 1 2 2L5 12l-3.5.5Z"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.3"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        </button>
-                        <button
-                          aria-label={`Delete ${c.title}`}
-                          title="Delete"
-                          onClick={() => setDeleting(c)}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                            <path
-                              d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.3"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        </button>
-                      </span>
-                    </>
-                  )}
-                </li>
+              {chats.map((chat) => (
+                <ChatRow
+                  key={chat.id}
+                  chat={chat}
+                  active={route.page === "chat" && route.id === chat.id}
+                  onOpen={() => onRoute({ page: "chat", id: chat.id })}
+                  onRename={(title) => onRename(chat.id, title)}
+                  onDelete={() => setDeleting(chat)}
+                />
               ))}
             </ul>
           </section>
         ))}
-        {shown.length === 0 && needle && <p className="none">No chats match.</p>}
-      </nav>
+        {wanted && !shown.length && <p>No chats found.</p>}
+      </div>
+      <footer>
+        <button type="button" className="row" onClick={onSettings}>
+          <Icon name="settings" />
+          <span>Settings</span>
+        </button>
+      </footer>
       {deleting && (
-        <ConfirmDialog
-          title="Delete chat?"
-          body={`"${deleting.title}" and its messages will be deleted from this computer.`}
-          confirmLabel="Delete"
-          danger
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => {
-            onDelete(deleting.id);
-            setDeleting(null);
-          }}
+        <Confirm
+          title="Delete this chat?"
+          text={`"${deleting.title}" will be gone for good.`}
+          action="Delete"
+          onConfirm={() => onDelete(deleting.id)}
+          onClose={() => setDeleting(null)}
         />
       )}
     </aside>
