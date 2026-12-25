@@ -23,6 +23,7 @@ from marmalade.money import insights, market, portfolio
 from marmalade.money.accounts import list_accounts
 from marmalade.money.categories import CATEGORIES
 from marmalade.money.insights import NOT_SPENDING_SQL, cents, money
+from marmalade.money.worth import current_accounts, live_prices
 from marmalade.plan import Abilities
 
 Json = dict[str, Any]
@@ -76,8 +77,12 @@ class Tool:
 # --- The read-only view of the database that query_data and show_chart use ---
 
 VIEWS = f"""
+CREATE TEMP TABLE live (holding INTEGER PRIMARY KEY, account INTEGER, price REAL, moved REAL);
 CREATE TEMP VIEW accounts AS
-    SELECT id, institution, name, kind AS type, currency, balance, balance_date
+    SELECT id, institution, name, kind AS type, currency,
+        round(balance + coalesce((SELECT sum(moved) FROM live WHERE account = id), 0), 2)
+            AS balance,
+        balance_date
     FROM main.accounts WHERE hidden = 0;
 CREATE TEMP VIEW transactions AS
     SELECT t.date, substr(t.date, 1, 7) AS month, a.name AS account, t.merchant, t.description,
@@ -89,10 +94,13 @@ CREATE TEMP VIEW transactions AS
         t.pending
     FROM main.transactions t JOIN main.accounts a ON a.id = t.account_id WHERE a.hidden = 0;
 CREATE TEMP VIEW holdings AS
-    SELECT a.name AS account, h.symbol, h.name, h.kind AS type, h.shares, h.price,
-        h.shares * h.price AS value, h.shares * h.cost_per_share AS cost,
-        h.shares * (h.price - h.cost_per_share) AS gain
-    FROM main.holdings h JOIN main.accounts a ON a.id = h.account_id WHERE a.hidden = 0;
+    SELECT a.name AS account, h.symbol, h.name, h.kind AS type, h.shares,
+        coalesce(l.price, h.price) AS price,
+        h.shares * coalesce(l.price, h.price) AS value,
+        h.shares * h.cost_per_share AS cost,
+        h.shares * (coalesce(l.price, h.price) - h.cost_per_share) AS gain
+    FROM main.holdings h JOIN main.accounts a ON a.id = h.account_id
+    LEFT JOIN live l ON l.holding = h.id WHERE a.hidden = 0;
 CREATE TEMP VIEW budgets AS SELECT category, monthly FROM main.budgets;
 CREATE TEMP VIEW balance_history AS
     SELECT b.date, a.name AS account, b.balance
@@ -126,10 +134,14 @@ def _allow(action: int, first: str | None, second: str | None, _db: str | None, 
     return cipher.SQLITE_DENY
 
 
-def query(sql: str) -> tuple[list[str], list[list[Any]], bool]:
+def query(sql: str, live: bool = False) -> tuple[list[str], list[list[Any]], bool]:
     """Run one SELECT over the money tables. Returns columns, rows and whether rows were cut."""
     with closing(connect()) as conn:
+        priced = any(name in sql.lower() for name in ("holdings", "accounts"))
+        prices = live_prices(conn, live and priced)
         conn.executescript(VIEWS)
+        with conn:
+            conn.executemany("INSERT INTO live VALUES (?, ?, ?, ?)", prices)
         conn.execute("PRAGMA query_only = ON")
         conn.set_authorizer(_allow)
         deadline = time.monotonic() + QUERY_SECONDS
@@ -209,11 +221,11 @@ def _need_accounts(conn: sqlite3.Connection) -> None:
         raise ToolError("There are no accounts yet. The user can connect a bank on the Money page.")
 
 
-def _overview(_args: Json, _setup: Setup) -> Result:
+def _overview(_args: Json, setup: Setup) -> Result:
     with closing(connect()) as conn:
         _need_accounts(conn)
-        t = insights.totals(conn)
-        accounts = list_accounts(conn, hidden=False)
+        t = insights.totals(conn, setup.abilities.market_data)
+        accounts = current_accounts(conn, setup.abilities.market_data, hidden=False)
         this = insights.months(conn, 1)
         pace = insights.pace(conn)
         budgets = insights.budgets(conn)
@@ -334,7 +346,7 @@ def _query(args: Json, setup: Setup) -> Result:
     sql = str(args.get("sql") or "")
     if not sql.strip():
         raise ToolError("sql is missing.")
-    columns, rows, more = query(sql)
+    columns, rows, more = query(sql, setup.abilities.market_data)
     units = [_unit(c, rows, i) for i, c in enumerate(columns)]
     view = _table(str(args.get("title") or "Result"), columns, rows, units)
     view["sql"] = sql
@@ -346,7 +358,7 @@ def _chart(args: Json, setup: Setup) -> Result:
     if kind not in ("bar", "line", "stacked"):
         raise ToolError("kind must be bar, line or stacked.")
     sql = str(args.get("sql") or "")
-    columns, rows, _ = query(sql)
+    columns, rows, _ = query(sql, setup.abilities.market_data)
     if not rows:
         raise ToolError("That query found nothing to draw.")
     if len(columns) < 2:

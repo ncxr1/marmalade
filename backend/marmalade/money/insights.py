@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from marmalade.money.accounts import Account, list_accounts, today
 from marmalade.money.categories import INCOME, NOT_SPENDING, TRANSFER
+from marmalade.money.worth import current_accounts
 
 NOT_SPENDING_SQL = ", ".join(f"'{name}'" for name in sorted(NOT_SPENDING))
 
@@ -49,8 +50,8 @@ class Totals(BaseModel):
     other_currencies: list[str]
 
 
-def totals(conn: sqlite3.Connection) -> Totals:
-    accounts = list_accounts(conn, hidden=False)
+def totals(conn: sqlite3.Connection, live: bool = False) -> Totals:
+    accounts = current_accounts(conn, live, hidden=False)
     currency = main_currency(accounts)
     counted = [a for a in accounts if a.currency == currency]
     return Totals(
@@ -205,8 +206,9 @@ def cash_history(conn: sqlite3.Connection, day: date | None = None) -> list[Poin
     return points[::-1]
 
 
-def net_worth_history(conn: sqlite3.Connection) -> list[Point]:
-    """Net worth on the days Marmalade saw every balance. It is never guessed backwards."""
+def net_worth_history(conn: sqlite3.Connection, live: bool = False) -> list[Point]:
+    """Net worth on the days Marmalade saw every balance, and now. It is never guessed
+    backwards."""
     accounts = list_accounts(conn, hidden=False)
     currency = main_currency(accounts)
     ids = [a.id for a in accounts if a.currency == currency]
@@ -224,6 +226,8 @@ def net_worth_history(conn: sqlite3.Connection) -> list[Point]:
         latest[row["account_id"]] = row["balance"]
         if len(latest) == len(ids):
             by_day[row["date"]] = cents(sum(latest.values()))
+    if by_day:
+        by_day[today().isoformat()] = totals(conn, live).net_worth
     return [Point(date=d, value=v) for d, v in by_day.items()]
 
 

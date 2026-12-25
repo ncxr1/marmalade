@@ -12,6 +12,7 @@ from marmalade.db import connect
 from marmalade.money import accounts, insights, market, portfolio, sample
 from marmalade.money.categories import CATEGORIES
 from marmalade.money.simplefin import SimpleFinError
+from marmalade.money.worth import current_accounts
 
 router = APIRouter(prefix="/api")
 
@@ -33,16 +34,17 @@ class Overview(BaseModel):
 
 @router.get("/money")
 def overview() -> Overview:
+    live = settings.load().market_data
     with closing(connect()) as conn:
         oldest = insights.oldest_day(conn)
         return Overview(
             connection=accounts.connection(conn),
-            totals=insights.totals(conn),
-            accounts=accounts.list_accounts(conn),
+            totals=insights.totals(conn, live),
+            accounts=current_accounts(conn, live),
             months=insights.months(conn, 13),
             pace=insights.pace(conn),
             cash=insights.cash_history(conn),
-            net_worth=insights.net_worth_history(conn),
+            net_worth=insights.net_worth_history(conn, live),
             recurring=insights.recurring(conn),
             budgets=insights.budgets(conn),
             notices=insights.notices(conn),

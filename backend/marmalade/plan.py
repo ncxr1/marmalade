@@ -10,6 +10,7 @@ all three always agree.
 
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
@@ -195,6 +196,10 @@ def abilities(settings: Settings, situation: Situation) -> Abilities:
     )
 
 
+def is_local(url: str) -> bool:
+    return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
 def notes(settings: Settings, situation: Situation) -> list[Note]:
     """Where one setting changes what another does."""
     found: list[Note] = []
@@ -232,13 +237,13 @@ def notes(settings: Settings, situation: Situation) -> list[Note]:
             )
     if managed and engine:
         if not engine.fits and engine.problem:
-            fix = None
+            setting, fix = "model_file", None
             if settings.context != AUTO_CONTEXT and "conversation length" in engine.problem:
-                fix = {"context": AUTO_CONTEXT}
+                setting, fix = "context", {"context": AUTO_CONTEXT}
             elif settings.device == "gpu":
-                fix = {"device": "auto"}
+                setting, fix = "device", {"device": "auto"}
             add(
-                "device" if settings.device == "gpu" else "context",
+                setting,
                 "warning",
                 engine.problem,
                 "Set to automatic" if fix else None,
@@ -259,6 +264,13 @@ def notes(settings: Settings, situation: Situation) -> list[Note]:
             "Marmalade uses whatever that engine has loaded. Its own model, chip and "
             "conversation length apply.",
         )
+        if not is_local(settings.engine_url):
+            add(
+                "engine_url",
+                "warning",
+                "That address isn't this computer, so your chats and anything looked up for them "
+                "are sent there.",
+            )
     if situation.has_holdings and not settings.market_data:
         add(
             "market_data",

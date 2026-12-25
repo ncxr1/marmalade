@@ -146,3 +146,19 @@ def test_a_model_file_says_what_it_can_do(tmp_path: Path) -> None:
 
 def test_a_file_with_little_in_it_still_reads() -> None:
     assert facts_from({}) == ModelFacts("", None, None, None, False, False)
+
+
+def test_a_model_that_cannot_fit_says_so_where_it_is_chosen() -> None:
+    huge = Model("huge.gguf", "huge", 60_000 * MIB, FACTS)
+    situation = Situation(model=huge, engine=plan_engine(huge, Settings(), LAPTOP))
+    assert "model_file" in [n.setting for n in notes(Settings(), situation) if n.kind == "warning"]
+
+
+def test_an_engine_on_another_computer_is_pointed_out() -> None:
+    def warned(url: str) -> bool:
+        chosen = Settings(engine_source="external", engine_url=url)
+        return any(n.setting == "engine_url" for n in notes(chosen, Situation()))
+
+    assert warned("http://192.168.1.20:8080/v1")
+    assert not warned("http://127.0.0.1:8089/v1")
+    assert not warned("http://localhost:8089/v1")

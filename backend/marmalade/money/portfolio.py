@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, Field
 
-from marmalade.money import market
+from marmalade.money import market, worth
 from marmalade.money.accounts import Account, add_connection, list_accounts, today
 from marmalade.money.insights import Point, cents, main_currency
 from marmalade.money.simplefin import is_cash
@@ -74,15 +74,6 @@ def _slices(amounts: dict[str, float], whole: float) -> list[Slice]:
     ]
 
 
-def _symbols(rows: list[sqlite3.Row]) -> dict[int, str]:
-    """The Yahoo symbol of each holding that has one."""
-    return {
-        r["id"]: market.yahoo_symbol(r["symbol"], r["kind"])
-        for r in rows
-        if r["symbol"] and r["kind"] != "cash" and not is_cash(r["symbol"], r["name"])
-    }
-
-
 def _holding_rows(conn: sqlite3.Connection, ids: list[int]) -> list[sqlite3.Row]:
     marks = ",".join("?" * len(ids))
     return conn.execute(
@@ -98,8 +89,7 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
     accounts = [a for a in everything if a.kind == "investment" and a.currency == currency]
     names = {a.id: a.name for a in accounts}
     rows = _holding_rows(conn, list(names))
-    symbols = _symbols(rows)
-    prices = market.quotes(conn, symbols.values(), fresh) if live else {}
+    prices = worth.live_quotes(conn, rows, live, fresh)
 
     merged: dict[str, dict[str, Any]] = {}
     held: dict[int, float] = defaultdict(float)  # by account, at the bank's own prices
@@ -125,15 +115,11 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
             entry["change"] += fields["day"]
 
     for row in rows:
-        quote = prices.get(symbols.get(row["id"], ""))
-        if quote and quote.currency != currency:
-            quote = None
-        price = quote.price if quote else row["price"]
-        if price is None:
-            price = row["cost_per_share"] or 0
+        quote = prices.get(row["id"])
+        price = quote.price if quote else worth.saved_price(row)
         shares, each = row["shares"], row["cost_per_share"]
         cash = row["kind"] == "cash"
-        held[row["account_id"]] += shares * (row["price"] or row["cost_per_share"] or 0)
+        held[row["account_id"]] += shares * worth.saved_price(row)
         dates.append(quote.fetched_at if quote else row["as_of"])
         before = quote.previous_close if quote else None
         add(
@@ -263,7 +249,7 @@ def history(conn: sqlite3.Connection, days: int) -> History | None:
     currency = main_currency(everything)
     ids = [a.id for a in everything if a.kind == "investment" and a.currency == currency]
     rows = _holding_rows(conn, ids)
-    symbols = _symbols(rows)
+    symbols = worth.symbols(rows)
     if not symbols:
         return None
     series = market.history(conn, [*symbols.values(), market.BENCHMARK], days)
@@ -273,16 +259,15 @@ def history(conn: sqlite3.Connection, days: int) -> History | None:
         return None
     total, covered, whole = np.zeros(len(dates)), 0.0, 0.0
     for row in rows:
-        price = row["price"] or row["cost_per_share"] or 0
         if row["id"] not in symbols:
             continue
         points = dict(series.get(symbols[row["id"]], []))
-        worth = row["shares"] * price
-        whole += worth
+        value = row["shares"] * worth.saved_price(row)
+        whole += value
         line = _fill([points.get(d) for d in dates])
         if line is None:
             continue  # it didn't trade for the whole period
-        covered += worth
+        covered += value
         total += row["shares"] * np.array(line)
     if covered <= 0:
         return None

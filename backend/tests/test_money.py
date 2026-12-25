@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import settings
+from marmalade import settings, tools
 from marmalade.db import connect
 from marmalade.money import accounts, insights, market, portfolio
 from marmalade.money.categories import categorize, merchant_of
@@ -208,6 +208,26 @@ def test_portfolio_with_live_prices(
     assert [s.name for s in p.by_sector] == ["Technology"]
     monkeypatch.setattr(market, "_fetch_quote", lambda _: None)  # a later failure keeps them
     assert portfolio.portfolio(conn, live=True, fresh=True).value == p.value
+
+
+def test_live_prices_are_the_same_everywhere(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("c", "Checking", 1000), account("i", "Brokerage", 4500, holdings=HELD))
+    live = {"VTI": quote("VTI", 330, 300, "etf"), "AAPL": quote("AAPL", 240, 250)}
+    monkeypatch.setattr(market, "_fetch_quote", live.get)
+    value = portfolio.portfolio(conn, live=True).value
+    totals = insights.totals(conn, live=True)
+    assert (totals.invested, totals.net_worth) == (value, value + 1000)
+    assert insights.net_worth_history(conn, live=True)[-1].value == totals.net_worth
+    sql = "SELECT sum(balance) FROM accounts WHERE type = 'investment'"
+    assert tools.query(sql, live=True)[1] == [[value]]
+    assert tools.query("SELECT sum(value) FROM holdings", live=True)[1] == [[3300 + 960]]
+    # Without market data everything goes back to the bank's own numbers.
+    assert insights.totals(conn).invested == 4500
+    assert tools.query(sql)[1] == [[4500]]
+    with pytest.raises(tools.ToolError):
+        tools.query("SELECT * FROM live", live=True)
 
 
 def test_the_same_symbol_in_two_accounts_is_one_position(conn: sqlite3.Connection) -> None:
