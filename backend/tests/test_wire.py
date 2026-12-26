@@ -220,7 +220,7 @@ def test_every_kind_of_service_gets_a_question_it_takes(
     service.rule, service.in_stream = rule, in_stream
     events = ask(client, "What is twice twenty-one?", "And again, twice twenty-one?")
     steps = [data for name, data in events if name == "step" and "ok" in data]
-    assert [s["result"] for s in steps] == ["2*21 = 42"]
+    assert [s["result"] for s in steps] == ["= 42"]
     written = "".join(data["content"] for name, data in events if name == "delta")
     assert written == "It is 42."  # and no half of a call on the screen
 

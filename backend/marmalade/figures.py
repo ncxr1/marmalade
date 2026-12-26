@@ -8,24 +8,28 @@ be traced are named under the answer.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations, permutations
 
 NUMBER = re.compile(
     r"(?:(?<![\w.,-])|(?<=\d-)(?=[$€£]))(?P<sign>[-−+]?)\s?(?P<symbol>[$€£]?)\s?(?P<digits>\d{1,3}(?:,\d{3})+|\d+)"
-    r"(?P<decimals>\.\d+)?(?P<scale>\s?(?:thousand|million|billion|trillion|[KkMmBbTt](?![\w])))?"
+    r"(?P<decimals>\.\d+)?(?P<scale>\s?(?:thousand|million|billion|trillion|(?:[KkMmBbTt]|[BbMmTt]n|MM)(?!\w)))?"
     r"(?P<percent>\s?%|\s?percent\b)?(?!\w|[.,]\d)"
 )
 SCALES = {"k": 1e3, "t": 1e12, "m": 1e6, "b": 1e9, "thousand": 1e3, "million": 1e6,
-          "billion": 1e9, "trillion": 1e12}  # fmt: skip
+          "billion": 1e9, "trillion": 1e12, "mn": 1e6, "mm": 1e6, "bn": 1e9,
+          "tn": 1e12}  # fmt: skip
 DATES = re.compile(
     r"\b\d{4}-\d{2}(?:-\d{2})?\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|"
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:st|nd|rd|th)?"
     r"(?:, \d{4})?\b"
 )
+STATED_IN = re.compile(r"\bin (thousands|millions|billions)\b", re.IGNORECASE)
+HEADED = re.compile(r"[$€£]\s?(thousand|million|billion|k|mm|mn|m|bn|b)s?\b", re.IGNORECASE)
 CHANCE = 0.25  # the most accidental matches expected near a figure for a match to mean much
 LINKS = re.compile(r"https?://[^\s)]+")
 CODE = re.compile(r"```.*?```|`[^`]*`", re.DOTALL)
+LOOSE_SIGN = re.compile(r"^[-−+]\s+")  # a list's dash, or a plus between two figures
 LIST_MARKS = re.compile(r"^\s*(?:\d+[.)]|#+)\s", re.MULTILINE)
 
 
@@ -36,6 +40,7 @@ class Figure:
     step: float  # the size of its last written digit
     money: bool
     percent: bool
+    unsure: bool = False  # 12m is as likely months as millions
 
 
 @dataclass(frozen=True)
@@ -57,14 +62,16 @@ def find(text: str) -> list[Figure]:
         scale = SCALES.get(word, 1.0)
         step = 10.0 ** -(len(decimals) - 1 if decimals else 0) * scale
         found.append(
-            Figure(match[0].strip(), value * scale, step, bool(match["symbol"]),
-                   bool(match["percent"]))
+            Figure(LOOSE_SIGN.sub("", match[0].strip()), value * scale, step, bool(match["symbol"]),
+                   bool(match["percent"]), (match["scale"] or "") == "m" and not match["symbol"])
         )  # fmt: skip
     return found
 
 
 def _matters(figure: Figure) -> bool:
     """Amounts and percentages are checked. A bare small number or a year is ordinary prose."""
+    if figure.unsure:
+        return False
     if figure.money or figure.percent:
         return figure.value != 0
     return figure.step < 1 or figure.value >= 1000 and not 1900 <= figure.value <= 2100
@@ -74,8 +81,18 @@ def _prose(answer: str) -> str:
     return LIST_MARKS.sub(" ", DATES.sub(" ", LINKS.sub(" ", CODE.sub(" ", answer))))
 
 
+def _given(source: str) -> set[float]:
+    """The figures in a result. Company statements say that theirs are in thousands or millions."""
+    first, *rest = STATED_IN.split(DATES.sub(" ", source))
+    values = {f.value for f in find(first)}
+    for unit, text in zip(rest[::2], rest[1::2], strict=True):
+        for figure in find(text):
+            values |= {figure.value, figure.value * SCALES[unit.lower().removesuffix("s")]}
+    return values
+
+
 def _known(sources: list[str], said: list[Said]) -> list[float]:
-    values = {f.value for text in sources for f in find(DATES.sub(" ", text))}
+    values = {value for text in sources for value in _given(text)}
     for text, doubted in said:
         values.update(f.value for f in find(_prose(text)) if f.text not in doubted)
     return sorted(values)
@@ -92,6 +109,16 @@ def _looked_up(figure: Figure, known: list[float]) -> float | None:
     # Results may hold 0.25 for 25%.
     if figure.percent and any(abs(figure.value / 100 - k) <= slack / 100 for k in known):
         return figure.value
+    return None
+
+
+def _headed(figure: Figure, units: set[float], known: list[float]) -> float | None:
+    """The same for a bare figure in an answer with a table in, say, $m."""
+    if figure.text[-1].isdigit():
+        for unit in units:
+            scaled = replace(figure, value=figure.value * unit, step=figure.step * unit)
+            if value := _looked_up(scaled, known):
+                return value
     return None
 
 
@@ -136,11 +163,13 @@ def unmatched(answer: str, sources: list[str], said: list[Said] | None = None) -
     made-up number doesn't become a known one by being repeated.
     """
     known = _known(sources, said or [])
+    units = {SCALES[unit.lower()] for unit in HEADED.findall(answer)}
     found = [(f, n) for n, text in enumerate(_prose(answer).splitlines()) for f in find(text)]
     trusted: list[Traced] = []
     left: list[tuple[Figure, int]] = []
     for figure, line in found:
         value = _looked_up(figure, known) if _matters(figure) else figure.value
+        value = _headed(figure, units, known) if value is None else value
         if value is None:
             left.append((figure, line))
         else:

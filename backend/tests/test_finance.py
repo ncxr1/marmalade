@@ -218,15 +218,43 @@ def test_a_model_that_goes_quiet_is_asked_once_more(
 def test_figures_that_were_not_looked_up_are_named(
     client: TestClient, script: Script, money: None
 ) -> None:
-    script(
+    seen = script(
         [
             call("calculate", expression="1200 * 1.5"),
+            [Delta(content="That is $1,800.00, or about 73% more than the $950 you had.")],
             [Delta(content="That is $1,800.00, or about 73% more than the $950 you had.")],
         ]
     )
     events, messages = ask(client, "What is 1,200 and a half more?")
-    assert messages[1]["figures"] == {"checked": 3, "missing": ["73%", "$950"]}
+    assert messages[1]["figures"] == {"checked": 3, "missing": ["73%", "$950"], "links": []}
     assert dict(events)["figures"]["missing"] == ["73%", "$950"]
+    # It got one chance to put the amount right.
+    assert "has these amounts: $950." in seen[2].messages[-1]["content"] and len(seen) == 3
+
+
+def test_a_number_the_model_typed_itself_was_not_looked_up(
+    client: TestClient, script: Script, money: None
+) -> None:
+    answer = [Delta(content="My target is $155, which is 18.9% above $130.33.")]
+    script([call("calculate", expression="(155 - 130.33) / 130.33 * 100"), answer, answer])
+    _, messages = ask(client, "The price is $130.33. What is your target?")
+    assert messages[1]["figures"]["missing"] == ["$155"]
+
+
+def test_an_amount_that_gets_looked_up_after_all_is_fine(
+    client: TestClient, script: Script, money: None
+) -> None:
+    seen = script(
+        [
+            call("calculate", expression="100 * 2"),
+            [Delta(content="It is $200, or $2,350 with tax.")],
+            call("calculate", expression="200 * 13"),
+            [Delta(content="It is $200, or $2,600 with tax.")],
+        ]
+    )
+    _, messages = ask(client, "What is it?")
+    assert messages[1]["content"].endswith("$2,600 with tax.") and len(seen) == 4
+    assert messages[1]["figures"]["missing"] == []
 
 
 def test_amounts_given_without_looking_are_sent_back(
@@ -354,6 +382,23 @@ def test_figures_match_through_rounding_and_format() -> None:
     assert figures.unmatched("Usually $550-$720", ["550.87", "718.58"]) == []
 
 
+def test_short_words_for_large_amounts() -> None:
+    assert figures.unmatched("$4.57bn, $18tn and $178.5mn", ["4,573M", "178.5 million"]) == [
+        "$18tn"
+    ]
+    page = "2026-09-30 (In thousands) Fees 49,472 ($ in millions) Deposits 44,222"
+    assert figures.unmatched("$49.5m of fees on $44.2bn, or $44,222 million", [page]) == []
+    assert figures.unmatched("$49.5bn of fees", [page]) == ["$49.5bn"]
+    assert figures.unmatched("| | $m |\n|---|---|\n| Fees | 49.5 |\n| Tax | 12.3 |", [page]) == [
+        "12.3"
+    ]
+    assert figures.unmatched("Fees were 49.5", [page]) == ["49.5"]
+    assert figures.unmatched("- 20% cut + 30% cut, -5%", ["nothing"]) == ["20%", "30%", "-5%"]
+    # Without a currency sign it may be months.
+    assert figures.unmatched("Target (12m), $12m", ["nothing"]) == ["$12m"]
+    assert figures.unmatched("It made $180m", ["Net Income | 180M"]) == []
+
+
 def test_figures_are_read_whole_before_a_slash() -> None:
     assert [f.text for f in figures.find("$2.50/month, $1,350/mo")] == ["$2.50", "$1,350"]
     assert figures.unmatched("It costs $68.98/month", ["68.98"]) == []
@@ -389,8 +434,9 @@ def test_a_doubted_figure_stays_doubted_when_repeated(
         [
             call("calculate", expression="1200 * 1.5"),
             [Delta(content="That is $1,800.00, and you had $950.")],
+            [Delta(content="That is $1,800.00, and you had $950.")],  # sent back, no change
             [Delta(content="As I said, $1,800.00, and you had $950.")],
-            [Delta(content="As I said, $1,800.00, and you had $950.")],  # sent back, no change
+            [Delta(content="As I said, $1,800.00, and you had $950.")],  # and again
         ]
     )
     chat = client.post("/api/conversations", json={"mode": "finance"}).json()["id"]

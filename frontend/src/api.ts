@@ -46,6 +46,7 @@ export interface Step {
 export interface Figures {
   checked: number;
   missing: string[];
+  links?: string[]; // ones it wasn't given. Older answers weren't checked for them
 }
 
 export interface Conversation {

@@ -10,10 +10,16 @@ import { Icon } from "./icons";
 // Lookups whose tables are for the assistant to work with.
 const WORKING = new Set(["get_overview", "find_finance_data", "get_details"]);
 
+// An answer with tables of its own, like a report. The looked-up ones would only repeat them.
+const OWN_TABLE = /^\s*\|?[ :]*-{2,}[ :]*\|[ :|-]*$/m;
+
 /** Results made to be looked at are shown with the answer. The rest stays inside its step. */
-export function belongsWithAnswer(step: Step): boolean {
+export function belongsWithAnswer(step: Step, answer: string): boolean {
   if (!step.ok || !step.view || WORKING.has(step.name)) return false;
-  return step.view.type === "chart" || (step.view.type === "table" && step.view.rows.length > 1);
+  if (step.view.type === "table") {
+    return step.view.rows.length > 1 && (step.name === "value_company" || !OWN_TABLE.test(answer));
+  }
+  return step.view.type === "chart";
 }
 
 export function View({ view }: { view: StepView }) {
@@ -88,9 +94,10 @@ function details(step: Step): string {
   return typeof sql === "string" ? sql : "";
 }
 
-function StepRow({ step }: { step: Step }) {
+function StepRow({ step, answer }: { step: Step; answer: string }) {
   const [open, setOpen] = useState(false);
   const running = step.ok === undefined;
+  const shown = belongsWithAnswer(step, answer);
   return (
     <li className={running ? "running" : step.ok ? "" : "failed"}>
       <button type="button" disabled={running} aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -101,11 +108,11 @@ function StepRow({ step }: { step: Step }) {
       {open && (
         <div className="step-details">
           {details(step) && <pre>{details(step)}</pre>}
-          {step.ok && step.view && !belongsWithAnswer(step) ? (
+          {step.ok && step.view && !shown ? (
             <View view={step.view} />
           ) : (
             // What is already shown with the answer isn't repeated here.
-            !(details(step) && belongsWithAnswer(step)) && <pre>{step.result}</pre>
+            !(details(step) && shown) && <pre>{step.result}</pre>
           )}
         </div>
       )}
@@ -114,7 +121,7 @@ function StepRow({ step }: { step: Step }) {
 }
 
 /** What was looked up for an answer: one line, which opens to every step and its result. */
-export function StepList({ steps, live }: { steps: Step[]; live?: boolean }) {
+export function StepList({ steps, answer, live }: { steps: Step[]; answer: string; live?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!steps.length) return null;
   const current = steps[steps.length - 1];
@@ -122,7 +129,7 @@ export function StepList({ steps, live }: { steps: Step[]; live?: boolean }) {
     return (
       <ul className="steps" aria-live="polite">
         {steps.map((step) => (
-          <StepRow key={step.id} step={step} />
+          <StepRow key={step.id} step={step} answer={answer} />
         ))}
       </ul>
     );
@@ -137,7 +144,7 @@ export function StepList({ steps, live }: { steps: Step[]; live?: boolean }) {
       {open && (
         <ul className="steps">
           {steps.map((step) => (
-            <StepRow key={step.id} step={step} />
+            <StepRow key={step.id} step={step} answer={answer} />
           ))}
         </ul>
       )}

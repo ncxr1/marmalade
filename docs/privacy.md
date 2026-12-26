@@ -19,7 +19,7 @@ All of these are off until you use them.
 - Fetching prices, price history and company figures from Yahoo Finance, if you turn on live market data. It is sent ticker symbols and nothing else: no amounts, no number of shares.
 - With live market data on, asking TradingView or CoinGecko when Yahoo has no answer (ticker symbols only), and Forex Factory for the week's events.
 - With live market data on, asking [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) whether a market has been open. It is sent an exchange's code and when prices were last fetched, and nothing about what you hold.
-- Web search, if you turn on Web. The search words and page addresses go to the search service.
+- Web search, if you turn on Web. The search words and page addresses go to the search service. When a result is a Google link, Google is asked where it leads.
 - Lookups in Firecrawl's finance library, if you add a key.
 - Sending your messages, and what is looked up to answer them, to an online model, if you connect one. They are covered by that service's privacy policy, not ours.
 

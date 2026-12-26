@@ -6,6 +6,7 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
@@ -19,6 +20,7 @@ from marmalade.wire import Json, Target
 RESULTS = 6
 AGENT = {"User-Agent": "Marmalade"}
 LINK = re.compile(r"https?://[^\s<>\"'`|\\^{}]+")
+CODE = re.compile(r"```.*?```|`[^`]*`", re.DOTALL)
 PICTURE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 
@@ -293,15 +295,26 @@ def check(service: Service) -> None:
 # --- What the assistant uses ---
 
 
+def _google(url: str) -> bool:
+    return f".{urlsplit(url).hostname}".endswith(".google.com")
+
+
 def _real_address(url: str) -> str:
-    """Where a link leads, when it goes through Google first and says so itself."""
+    """Where a link that goes through Google leads. Those are too long for a model to copy without
+    a slip. Google is only asked when the link itself doesn't say."""
     parts = urlsplit(url)
-    if (parts.hostname or "").endswith("google.com") and parts.path in ("/goto", "/url"):
-        for name in ("url", "q"):
-            for value in parse_qs(parts.query).get(name, []):
-                if value.startswith(("https://", "http://")):
-                    return value
-    return url
+    if not _google(url) or parts.path not in ("/goto", "/url"):
+        return url
+    for name in ("url", "q"):
+        for value in parse_qs(parts.query).get(name, []):
+            if value.startswith(("https://", "http://")):
+                return value
+    try:
+        reply = httpx2.get(url, headers=AGENT, timeout=6, follow_redirects=False)
+    except httpx2.HTTPError:
+        return url
+    leads = str(reply.headers.get("location") or "")
+    return leads if leads.startswith(("https://", "http://")) and not _google(leads) else url
 
 
 def site(url: str) -> str:
@@ -319,6 +332,17 @@ def links(text: str) -> set[str]:
     return found
 
 
+def _same(url: str) -> str:
+    """An address without what doesn't change where it leads."""
+    return re.sub(r"^https?://(www\.)?", "", url.partition("#")[0]).rstrip("/")
+
+
+def unknown(text: str, seen: set[str]) -> list[str]:
+    """The links in an answer that no search, page or message had."""
+    known = {_same(url) for url in seen}
+    return sorted(url for url in links(CODE.sub(" ", text)) if _same(url) not in known)
+
+
 def _first_answer[T](
     using: list[Service], job: Callable[[Service], T], empty: str
 ) -> tuple[T, Service]:
@@ -334,7 +358,10 @@ def _first_answer[T](
 
 def search(using: list[Service], query: str) -> tuple[list[Found], Service]:
     def job(service: Service) -> list[Found]:
-        found = [replace(r, url=_real_address(r.url)) for r in service.search(service, query)]
+        listed = service.search(service, query)
+        with ThreadPoolExecutor(RESULTS) as pool:
+            addresses = list(pool.map(_real_address, [r.url for r in listed]))
+        found = [replace(r, url=url) for r, url in zip(listed, addresses, strict=True)]
         return [r for r in found if r.url.startswith(("https://", "http://"))]
 
     return _first_answer(using, job, "Nothing was found. Try other words.")

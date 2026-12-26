@@ -227,14 +227,18 @@ def history(
 
 FIGURES = {
     "income_stmt": [
-        "Total Revenue", "Gross Profit", "Operating Income", "Net Income", "Diluted EPS",
-        "EBITDA",
+        "Total Revenue", "Operating Revenue", "Net Interest Income", "Gross Profit",
+        "Operating Income", "Net Income", "Diluted EPS", "Dividend Per Share", "EBITDA",
     ],
     "balance_sheet": [
         "Cash Cash Equivalents And Short Term Investments", "Total Assets", "Total Debt",
-        "Total Liabilities Net Minority Interest", "Stockholders Equity",
+        "Total Liabilities Net Minority Interest", "Stockholders Equity", "Net Loan",
+        "Ordinary Shares Number",
     ],
-    "cashflow": ["Operating Cash Flow", "Capital Expenditure", "Free Cash Flow"],
+    "cashflow": [
+        "Operating Cash Flow", "Capital Expenditure", "Free Cash Flow",
+        "Repurchase Of Capital Stock", "Cash Dividends Paid",
+    ],
 }  # fmt: skip
 RATIOS = {
     "marketCap": "Market cap",
@@ -263,6 +267,7 @@ class Details(BaseModel):
     industry: str = ""
     about: str = ""
     facts: list[Fact]
+    more: list[Fact] = []  # what only the assistant needs
     source: str = YAHOO
     fetched_at: str
 
@@ -280,6 +285,25 @@ COMPANY: list[Line] = [
     ("totalRevenue", "Revenue, last 12 months", "money", 1),
     ("profitMargins", "Profit margin", "percent", 100),
     ("earningsTimestampStart", "Next earnings", "date", 1),
+]
+COMPARED: list[Line] = [
+    ("priceToBook", "Price to book", "number", 1),
+    ("returnOnEquity", "Return on equity", "percent", 100),
+    ("enterpriseToEbitda", "EV/EBITDA", "number", 1),
+]
+MORE: list[Line] = [
+    ("fullExchangeName", "Exchange", "text", 1),
+    *COMPARED,
+    ("bookValue", "Book value per share", "price", 1),
+    ("payoutRatio", "Earnings paid out as dividends", "percent", 100),
+    ("epsCurrentYear", "Expected earnings per share, this year", "price", 1),
+    ("forwardEps", "Expected earnings per share, next year", "price", 1),
+    ("freeCashflow", "Free cash flow, last 12 months", "money", 1),
+    ("heldPercentInsiders", "Held by insiders", "percent", 100),
+    ("targetLowPrice", "Analysts' lowest price target", "price", 1),
+    ("targetMeanPrice", "Analysts' average price target", "price", 1),
+    ("targetHighPrice", "Analysts' highest price target", "price", 1),
+    ("numberOfAnalystOpinions", "Analysts with a target", "text", 1),
 ]
 FUND: list[Line] = [
     ("netExpenseRatio", "Yearly fee", "percent", 1),
@@ -339,6 +363,7 @@ def _yahoo_details(symbol: str) -> Details | None:
         industry=str(info.get("industry") or ""),
         about=str(info.get("longBusinessSummary") or info.get("description") or ""),
         facts=facts,
+        more=_facts(info, MORE) if kind == "stock" else [],
         fetched_at=now().isoformat(timespec="seconds"),
     )
 
@@ -437,6 +462,11 @@ def financials(symbol: str, quarterly: bool = False) -> Financials:
                 ]
                 if any(v is not None for v in values):
                     rows.append((line, values))
+    if "Total Revenue" in dict(rows):  # banks only have the other one
+        rows = [row for row in rows if row[0] != "Operating Revenue"]
+    known = [n for n in range(len(columns)) if any(values[n] is not None for _, values in rows)]
+    columns = [columns[n] for n in known]
+    rows = [(line, [values[n] for n in known]) for line, values in rows]
     facts = {label: n for key, label in RATIOS.items() if (n := _number(info.get(key))) is not None}
     return Financials(
         symbol=symbol,
@@ -445,4 +475,53 @@ def financials(symbol: str, quarterly: bool = False) -> Financials:
         periods=[c.date().isoformat() for c in columns],
         rows=rows,
         facts=facts,
+    )
+
+
+class Basis(BaseModel):
+    """What a valuation starts from. Amounts are for one share unless they say otherwise."""
+
+    name: str
+    currency: str
+    price: float
+    lends: bool  # a bank or an insurer, for which Yahoo has no free cash flow
+    earned: float | None  # over the last 12 months
+    expected: float | None  # next year
+    book: float | None
+    paid_out: float
+    cash_flow: float | None  # the whole company's, like the ones below
+    net_debt: float
+    shares: float | None
+
+
+def basis(symbol: str) -> Basis:
+    if not SYMBOL.match(symbol):
+        raise MarketError(f"{symbol} isn't a ticker symbol.")
+    try:
+        info: dict[str, Any] = _library().Ticker(symbol).info or {}
+    except Exception as error:
+        raise MarketError("Yahoo Finance didn't answer. Try again in a moment.") from error
+
+    def get(*keys: str) -> float | None:
+        return next((n for key in keys if (n := _number(info.get(key))) is not None), None)
+
+    price = get("currentPrice", "regularMarketPrice")
+    if info.get("quoteType") != "EQUITY" or not price:
+        raise MarketError(f"{symbol} isn't a company with a share price on Yahoo Finance.")
+    currency = str(info.get("currency") or "USD")
+    if currency != str(info.get("financialCurrency") or currency):
+        raise MarketError(f"{symbol} reports in another currency than its shares trade in.")
+    cash_flow = get("freeCashflow")
+    return Basis(
+        name=str(info.get("longName") or symbol),
+        currency=currency,
+        price=price,
+        lends=cash_flow is None and info.get("sector") == "Financial Services",
+        earned=get("trailingEps"),
+        expected=get("forwardEps"),
+        book=get("bookValue"),
+        paid_out=min(max(get("payoutRatio") or 0, 0), 1),
+        cash_flow=cash_flow,
+        net_debt=(get("totalDebt") or 0) - (get("totalCash") or 0),
+        shares=get("impliedSharesOutstanding", "sharesOutstanding"),
     )

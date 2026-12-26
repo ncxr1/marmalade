@@ -1251,6 +1251,7 @@ pre {
   border-radius: 10px;
   background: var(--warn-soft);
   color: var(--warn);
+  overflow-wrap: anywhere;
 }
 
 .thread-note {

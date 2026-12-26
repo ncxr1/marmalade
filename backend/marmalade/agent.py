@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import anyio.to_thread
 
-from marmalade import figures
+from marmalade import figures, websearch
 from marmalade.engine import learn_length
 from marmalade.tools import Json, Setup, Tool, ToolError, compact
 from marmalade.wire import THOUGHT_FIELDS, Delta, Request, Target, TooLong
@@ -23,6 +23,11 @@ LOOK_IT_UP = (
     "was looked up for: {}. Get anything about my money from a tool, never from memory, then "
     "answer my last question. Don't mention this check or apologize. If an amount isn't from my "
     "accounts, say where it comes from."
+)
+CORRECT_IT = (
+    "This is an automatic check, not a message from me. {} Look up or work out what you can with a "
+    "tool. If a figure is your own assumption or example, say so right beside it. Then write the "
+    "whole answer again, and don't mention this check or apologize."
 )
 SHORTEST = 2048  # tokens; a model that follows less than this can't hold a conversation
 
@@ -204,11 +209,26 @@ def _untraced(turn: Turn) -> list[str]:
     return figures.unmatched(turn.content, sources, turn.said)
 
 
-def _made_up(turn: Turn) -> list[str]:
-    """Amounts of money in an answer for which nothing at all was looked up."""
-    if any(s["ok"] for s in turn.steps):
-        return []
-    return [text for text in _untraced(turn) if set(text) & set("$€£")]
+def _unknown_links(turn: Turn) -> list[str]:
+    """The links in the answer that it wasn't given, in a chat that can use the web."""
+    return websearch.unknown(turn.content, turn.setup.seen) if turn.setup.web else []
+
+
+def _objection(turn: Turn) -> str:
+    """What to send an answer back with: amounts of money and links that come from nowhere."""
+    made_up = _untraced(turn) if turn.check else []
+    amounts = ", ".join(text for text in made_up if set(text) & set("$€£"))
+    if amounts and not any(s["ok"] for s in turn.steps):
+        return LOOK_IT_UP.format(amounts)
+    wrong: list[str] = []
+    if amounts:
+        wrong.append(f"Nothing you looked up or worked out has these amounts: {amounts}.")
+    if links := _unknown_links(turn):
+        wrong.append(
+            f"These links weren't in any result: {' '.join(links)}. Use an address exactly as it "
+            "was given, or leave the link out."
+        )
+    return CORRECT_IT.format(" ".join(wrong)) if wrong else ""
 
 
 def _aside(turn: Turn) -> Event:
@@ -310,21 +330,23 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             round_number = turn.rounds
             messages.append({"role": "user", "content": ANSWER_NOW})
             continue
-        if turn.check and may_call and not sent_back and (guessed := _made_up(turn)):
+        if may_call and not sent_back and not cut_off and (objection := _objection(turn)):
             sent_back = True
             answer: Json = {"role": "assistant", "content": turn.content.strip()}
             if source:
                 answer[source] = thoughts
-            messages += [answer, {"role": "user", "content": LOOK_IT_UP.format(", ".join(guessed))}]
+            messages += [answer, {"role": "user", "content": objection}]
             yield _aside(turn)
+            yield Event("status", {"text": "Checking its figures and links"})
             continue
         if cut_off:
             yield Event("cut_off", {})
         break
-    if turn.check and turn.tools and turn.content.strip():
-        checked = figures.count(turn.content)
-        if checked:
-            turn.checked = {"checked": checked, "missing": _untraced(turn)}
+    if turn.tools and turn.content.strip():
+        checked, links = figures.count(turn.content) if turn.check else 0, _unknown_links(turn)
+        if checked or links:
+            missing = _untraced(turn) if checked else []
+            turn.checked = {"checked": checked, "missing": missing, "links": links}
             yield Event("figures", turn.checked)
 
 

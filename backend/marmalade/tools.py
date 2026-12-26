@@ -11,9 +11,11 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from statistics import fmean
 from typing import Any, cast
 
 import sqlcipher3  # pyright: ignore[reportMissingTypeStubs]
@@ -21,7 +23,7 @@ import sqlcipher3  # pyright: ignore[reportMissingTypeStubs]
 from marmalade import files, library, sandbox, websearch
 from marmalade.calc import CalcError, calculate
 from marmalade.db import DatabaseError, connect
-from marmalade.money import calendar, insights, market, portfolio
+from marmalade.money import calendar, insights, market, portfolio, valuation
 from marmalade.money.accounts import list_accounts, today
 from marmalade.money.categories import CATEGORIES
 from marmalade.money.insights import NOT_SPENDING_SQL, cents, money
@@ -40,7 +42,7 @@ class ToolError(Exception):
 
 @dataclass
 class Result:
-    text: str  # for the model
+    text: str  # for the model. Its own words aren't repeated: every figure here was looked up
     view: Json | None = None  # for the screen
 
 
@@ -536,7 +538,7 @@ def _calculate(args: Json, _setup: Setup) -> Result:
     except CalcError as error:
         raise ToolError(str(error)) from error
     shown = f"{value:.10g}"
-    return Result(f"{expression} = {shown}", {"type": "calc", "text": f"{expression} = {shown}"})
+    return Result(f"= {shown}", {"type": "calc", "text": f"{expression} = {shown}"})
 
 
 def _python(args: Json, _setup: Setup) -> Result:
@@ -550,12 +552,18 @@ def _python(args: Json, _setup: Setup) -> Result:
     return Result(done.output, view)
 
 
-def _symbols(args: Json) -> list[str]:
-    raw: Any = args.get("symbols") or args.get("symbol") or ""
-    items: list[Any] = raw if isinstance(raw, list) else str(raw).replace(",", " ").split()  # pyright: ignore[reportUnknownVariableType]
-    found = [market.yahoo_symbol(str(s)) for s in items][:10]
+SYMBOLS = 10  # at once
+
+
+def _symbols(args: Json, name: str = "symbols", most: int = SYMBOLS) -> list[str]:
+    """The ticker symbols in an argument, whether it is a list, plain text or a list as text."""
+    raw = str(args.get(name) or args.get("symbol") or "")
+    written = re.findall(r"[^\s,;|()\[\]{}\"'`]+", raw)
+    found = list(dict.fromkeys(market.yahoo_symbol(s) for s in written))
     if not found:
-        raise ToolError("symbols is missing.")
+        raise ToolError(f"{name} is missing.")
+    if len(found) > most:
+        raise ToolError(f"That is {len(found)} symbols. Give at most {most} at once.")
     return found
 
 
@@ -583,7 +591,7 @@ def _quote(args: Json, _setup: Setup) -> Result:
 
 
 def _price_history(args: Json, _setup: Setup) -> Result:
-    symbols = _symbols(args)[:6]
+    symbols = _symbols(args, most=6)
     period = str(args.get("period") or "1y").lower()
     if period not in market.RANGES:
         raise ToolError(f"period must be one of {', '.join(market.RANGES)}.")
@@ -710,24 +718,163 @@ def _financials(args: Json, _setup: Setup) -> Result:
     return Result("\n".join(lines), view)
 
 
-def _details(args: Json, _setup: Setup) -> Result:
-    symbols = _symbols(args)[:5]
-    texts: list[str] = []
-    rows: list[list[Any]] = []
-    missing: list[str] = []
-    for symbol in symbols:
+def _all_details(symbols: list[str]) -> tuple[list[market.Details], list[str]]:
+    """What there is on each, and the ones there is nothing on."""
+
+    def look(symbol: str) -> market.Details | None:
         try:
-            d = market.details(symbol)
+            return market.details(symbol)
         except market.MarketError:
-            missing.append(symbol)
-            continue
-        facts = [(f.name, market.fact_text(f, d.currency)) for f in d.facts]
+            return None
+
+    with ThreadPoolExecutor(5) as pool:
+        found = list(zip(symbols, pool.map(look, symbols), strict=True))
+    return [d for _, d in found if d], [symbol for symbol, d in found if d is None]
+
+
+COMPARABLE = (
+    "P/E, last 12 months", "P/E, next 12 months", "Price to book", "Return on equity",
+    "EV/EBITDA", "Dividend yield", "Profit margin",
+)  # fmt: skip
+
+
+def _comparable(found: list[market.Details]) -> dict[str, list[market.Fact]]:
+    """Each measure that companies are compared by, for the ones that have it."""
+    facts = [f for d in found if d.kind == "stock" for f in [*d.facts, *d.more]]
+    return {name: [f for f in facts if f.name == name] for name in COMPARABLE}
+
+
+def _averages(found: list[market.Details]) -> list[str]:
+    """The averages of several companies, and without the first, which is often the one that the
+    others are compared with."""
+    others = _comparable(found[1:])
+    lines: list[str] = []
+    for name, facts in _comparable(found).items():
+        everyone = [f.value for f in facts if isinstance(f.value, float)]
+        rest = [f.value for f in others[name] if isinstance(f.value, float)]
+        if len(rest) > 1:
+            unit = "%" if facts[0].unit == "percent" else ""
+            lines.append(
+                f"{name}: without {found[0].symbol} {fmean(rest):.2f}{unit}, "
+                f"with it {fmean(everyone):.2f}{unit}"
+            )
+    return ["\n".join(["Averages:", *lines])] if lines else []
+
+
+def _rates(args: Json, name: str, needed: str = "") -> list[float]:
+    """Percentages for a low, a middle and a high case, as fractions."""
+    given = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", str(args.get(name) or ""))]
+    if not given and needed:
+        raise ToolError(f"{name} is missing. {needed}")
+    if len(given) not in (1, 3):
+        raise ToolError(f"Give {name} as one percentage, or three: low, middle and high case.")
+    return [n / 100 for n in (given * 3 if len(given) == 1 else given)]
+
+
+Way = tuple[str, str, float]  # what it is called, what it is based on, and a share's worth
+CASES = ("Low case", "Middle case", "High case")
+
+
+def _modelled(args: Json, b: market.Basis) -> tuple[str, list[Way]]:
+    """What a share is worth by the model that fits the company, in each case."""
+    discounts = _rates(args, "discount_rate", "It is the yearly return shareholders require.")
+    settled = _rates(args, "long_growth", "It is the yearly growth after the first five years.")
+    if b.lends:
+        chosen = _rates(
+            args, "return_on_equity", "A bank or insurer is valued by what it earns on its equity."
+        )
+        if not b.book:
+            raise ToolError(f"Yahoo Finance has no book value for {b.name}.")
+        about = (
+            f"Model for a bank or insurer: book value of {money(b.book, b.currency)} a share plus "
+            f"what it earns above the required return, paying out {_percent(b.paid_out)} of it."
+        )
+    else:
+        chosen = _rates(args, "growth", "It is the yearly growth of free cash flow for five years.")
+        if not b.cash_flow or b.cash_flow < 0 or not b.shares:
+            raise ToolError(
+                f"{b.name} has no positive free cash flow to value it by. Compare it with "
+                "similar companies through get_details and say that a cash flow model doesn't fit."
+            )
+        about = (
+            f"Model: later free cash flow in today's money, from {money(b.cash_flow, b.currency)} "
+            f"over the last 12 months, less net debt of {money(b.net_debt, b.currency)}, over "
+            f"{b.shares:,.0f} shares."
+        )
+    ways: list[Way] = []
+    for case, rate, discount, growth in zip(CASES, chosen, discounts, settled, strict=True):
+        try:
+            if b.lends:
+                what = "return on equity"
+                worth = valuation.from_returns(b.book or 0, rate, b.paid_out, discount, growth)
+            else:
+                what = "growth for five years"
+                worth = valuation.from_cash(
+                    b.cash_flow or 0, rate, discount, growth, b.net_debt, b.shares or 1
+                )
+        except valuation.ValuationError as error:
+            raise ToolError(str(error)) from error
+        basis = f"{_percent(rate)} {what}, {_percent(growth)} later, {_percent(discount)} required"
+        ways.append((case, basis, worth))
+    return about, ways
+
+
+def _by_peers(symbols: list[str], b: market.Basis) -> tuple[str, list[Way]]:
+    """What a share is worth at the average multiples of similar companies."""
+    found, missing = _all_details(symbols)
+    measures = _comparable(found)
+    ways: list[Way] = []
+    for name, what, amount in (
+        ("P/E, next 12 months", "expected earnings", b.expected),
+        ("P/E, last 12 months", "earnings", b.earned),
+        ("Price to book", "book value", b.book if b.lends else None),
+    ):
+        values = [f.value for f in measures[name] if isinstance(f.value, float)]
+        if amount and amount > 0 and values:
+            multiple = fmean(values)
+            basis = f"Peers' average of {multiple:.2f} times {what} of {money(amount, b.currency)}"
+            ways.append((name, basis, multiple * amount))
+    about = f"Peers: {', '.join(d.symbol for d in found) or 'none found'}."
+    return about + (f" Not found: {', '.join(missing)}." if missing else ""), ways
+
+
+def _value(args: Json, _setup: Setup) -> Result:
+    symbol = _symbols(args, "symbol")[0]
+    try:
+        b = market.basis(symbol)
+    except market.MarketError as error:
+        raise ToolError(str(error)) from error
+    about, ways = _modelled(args, b)
+    notes = [about]
+    if args.get("peers"):
+        about, more = _by_peers([s for s in _symbols(args, "peers") if s != symbol], b)
+        notes.append(about)
+        ways += more
+    rows = [(way, basis, round(w, 2), round((w / b.price - 1) * 100, 1)) for way, basis, w in ways]
+    lines = [f"{b.name} ({symbol}) is at {money(b.price, b.currency)}. A share may be worth:"]
+    lines += [
+        f"{way}: {money(w, b.currency)}, {off:+.1f}% ({basis})" for way, basis, w, off in rows
+    ]
+    notes.append("The rates are your own assumptions: say so. This table is on the user's screen.")
+    view = _table(f"What a share of {symbol} may be worth",
+                  ["Way", "Based on", "Worth", "Against the price"], [list(r) for r in rows],
+                  ["text", "text", "money", "percent"])  # fmt: skip
+    return Result("\n".join([*lines, *notes]), view)
+
+
+def _details(args: Json, _setup: Setup) -> Result:
+    symbols = _symbols(args)
+    found, missing = _all_details(symbols)
+    texts = _averages(found)
+    rows: list[list[Any]] = []
+    for d in found:
+        facts = [(f.name, market.fact_text(f, d.currency)) for f in [*d.facts, *d.more]]
         head = f"{d.symbol} {d.name}: {d.kind}{', ' + d.industry if d.industry else ''}"
         lines = [f"{head} ({d.source}, {_when(d.fetched_at)})"]
         lines += [f"{name}: {shown}" for name, shown in facts]
-        texts.append("\n".join([*lines, d.about[:600]]).strip())
+        texts.append("\n".join([*lines, d.about[: 600 // len(found)]]).strip())
         rows += [[d.symbol, name, shown] for name, shown in facts]
-    if not texts:
+    if not found:
         raise ToolError(f"Nothing found for {', '.join(missing)}. Check the ticker symbol.")
     if missing:
         texts.append(f"Not found: {', '.join(missing)}")
@@ -788,7 +935,7 @@ def _search_web(args: Json, setup: Setup) -> Result:
     except websearch.SearchProblem as problem:
         raise ToolError(str(problem)) from problem
     each = max(300, setup.room // len(found) - 200)
-    lines = [f"Web results for {query}, through {service.name}:"]
+    lines = [f"Web results, through {service.name}:"]
     for number, f in enumerate(found, 1):
         lines += [f"{number}. {f.title}{f' ({f.date})' if f.date else ''}", f.url]
         lines += [f.text.strip()[:each], ""]
@@ -988,9 +1135,10 @@ MARKET = [
     ),
     Tool(
         "get_details",
-        "Facts about a stock, fund or coin: size, P/E, dividend yield, yearly fee, 52-week range, "
-        "returns, next earnings date and what it does.",
-        {"symbols": _text("Ticker symbols, for example AAPL, VTI")},
+        "Facts about a stock, fund or coin: size, exchange, P/E, price to book, return on equity, "
+        "dividends, yearly fee, 52-week range, insider ownership, analysts' price targets, next "
+        "earnings date and what it does. With several companies it also gives their averages.",
+        {"symbols": _text(f"Up to {SYMBOLS} ticker symbols, for example AAPL, VTI")},
         _details,
         lambda a: f"Looking up {a.get('symbols') or a.get('symbol') or ''}",
         ("symbols",),
@@ -1035,8 +1183,25 @@ MARKET = [
         ("symbols",),
     ),
     Tool(
+        "value_company",
+        "Work out what a company's share may be worth in a low, a middle and a high case, and by "
+        "what similar companies trade at. The only source for a price target or fair value. The "
+        "assumptions are yours to choose, from what you looked up.",
+        {
+            "symbol": _text("Ticker symbol"),
+            "discount_rate": _text("Yearly return required, in %: low, middle, high: 10, 9, 8.5"),
+            "long_growth": _text("Yearly growth after five years, in %, for example 2.5"),
+            "return_on_equity": _text("Banks and insurers only, in %: low, middle, high"),
+            "growth": _text("Other companies only: yearly growth for five years, in %: 2, 5, 8"),
+            "peers": _text("Five or more companies in the same business and of a similar size"),
+        },
+        _value,
+        lambda a: f"Valuing {a.get('symbol') or 'the company'}",
+        ("symbol", "discount_rate", "long_growth"),
+    ),
+    Tool(
         "get_financials",
-        "A company's revenue, profit, cash flow, debt and valuation ratios.",
+        "A company's revenue, profit, cash flow, buybacks, dividends, debt and valuation ratios.",
         {
             "symbol": _text("Ticker symbol"),
             "period": {"type": "string", "enum": ["annual", "quarterly"]},

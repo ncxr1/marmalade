@@ -47,6 +47,7 @@ class Web:
         self.refuse: dict[str, int] = {}  # which addresses answer with an error
         self.comes_with_search = False
         self.exa = EXA_FOUND
+        self.leads: dict[str, str] = {}  # where Google says a link of its own goes
 
     def request(self, method: str, url: str, **more: Any) -> httpx2.Response:
         body: dict[str, Any] = more.get("json") or more.get("params") or {}
@@ -54,6 +55,8 @@ class Web:
         for start, status in self.refuse.items():
             if url.startswith(start):
                 return httpx2.Response(status, json={"error": "no"})
+        if "google.com" in url:
+            return httpx2.Response(302, headers={"location": self.leads[url]})
         if "mcp.exa.ai" in url:
             said = {"result": {"content": [{"type": "text", "text": self.exa}]}}
             return httpx2.Response(200, text=f"event: message\ndata: {json.dumps(said)}\n")
@@ -75,6 +78,7 @@ def web(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Web:
     settings.change({"web_search": True})
     offline = Offline(found.request)
     offline.post = lambda url, **more: found.request("POST", url, **more)
+    offline.get = lambda url, **more: found.request("GET", url, **more)
     monkeypatch.setattr(websearch, "httpx2", offline)
     return found
 
@@ -168,6 +172,18 @@ def test_addresses_in_a_text(text: str, found: set[str]) -> None:
 def test_links_through_google_lead_to_the_page_itself(web: Web) -> None:
     web.exa = "Title: A\nURL: https://www.google.com/url?q=https://a.example/b&x=1\nHighlights:\nT"
     assert websearch.search(FREE, "x")[0][0].url == "https://a.example/b"
+    assert web.places() == ["mcp.exa.ai"]  # it said so itself
+    coded = "https://www.google.com/goto?url=CAES123"
+    web.exa = f"Title: A\nURL: {coded}\nHighlights:\nT"
+    for leads, shown in (
+        ("https://a.example/c", "https://a.example/c"),
+        ("https://www.google.com/sorry/index", coded),  # it won't say
+        ("javascript:alert(1)", coded),
+    ):
+        web.leads = {coded: leads}
+        assert websearch.search(FREE, "x")[0][0].url == shown
+    web.refuse = {"https://www.google.com": 500}
+    assert websearch.search(FREE, "x")[0][0].url == coded
 
 
 # --- In a chat ---
@@ -209,6 +225,7 @@ def test_an_address_the_model_made_up_earlier_is_not_shown_by_the_user(
     script(
         [
             [Delta(content="Look at https://made.up/page")],
+            [Delta(content="Look at https://made.up/page")],  # sent back, no change
             call("read_page", url="https://made.up/page"),
             [Delta(content="I can't.")],
         ]
@@ -218,6 +235,29 @@ def test_an_address_the_model_made_up_earlier_is_not_shown_by_the_user(
         client.post(f"/api/conversations/{chat}/messages", json={"content": text})
     steps = client.get(f"/api/conversations/{chat}").json()["messages"][-1]["steps"]
     assert not steps[0]["ok"]
+
+
+def test_a_link_from_nowhere_is_sent_back_and_named(
+    client: TestClient, script: Script, web: Web
+) -> None:
+    given, wrong = "https://news.example/2026/12/rates", "https://news.example/2026/12/rate-cut"
+    seen = script(
+        [
+            call("search_web", query="policy rate"),
+            [Delta(content=f"It fell ([news]({wrong})).")],
+            [Delta(content=f"It fell ([news]({given}/#top)).")],
+        ]
+    )
+    _, messages = ask(client, "What is the policy rate?", mode="chat")
+    assert f"These links weren't in any result: {wrong}" in seen[2].messages[-1]["content"]
+    assert messages[1]["content"].endswith("#top)).") and messages[1]["figures"] is None
+    script([[Delta(content=f"See {wrong}")]] * 2)
+    _, messages = ask(client, "And now?", mode="chat")
+    assert messages[1]["figures"] == {"checked": 0, "missing": [], "links": [wrong]}
+    settings.change({"web_search": False})
+    script([[Delta(content=f"See {wrong}")]])
+    _, messages = ask(client, "Without the web?", mode="chat")
+    assert messages[1]["figures"] is None
 
 
 def test_a_long_page_is_read_in_parts_and_fetched_once(web: Web) -> None:

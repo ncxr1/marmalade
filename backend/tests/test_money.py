@@ -8,6 +8,7 @@ from statistics import stdev
 from typing import Any
 
 import httpx2
+import pandas
 import pytest
 from fastapi.testclient import TestClient
 
@@ -807,6 +808,124 @@ def test_details_of_a_holding(
     shown = tools.available(tools_setup().abilities.model_copy(update={"market_data": True}))
     text = shown["get_details"].run({"symbols": "VTI, RY.TO"}, tools_setup()).text
     assert "Yearly fee: 0.03%" in text and "$500.00 billion" in text and "Not found: RY.TO" in text
+
+
+BANK: dict[str, Any] = {
+    "quoteType": "EQUITY", "sector": "Financial Services", "longName": "Some Bank",
+    "currentPrice": 100.0, "bookValue": 60.0, "payoutRatio": 0.8, "returnOnEquity": 0.15,
+    "trailingEps": 9.0, "forwardEps": 10.0, "trailingPE": 11.1, "forwardPE": 10.0,
+    "priceToBook": 1.67, "fullExchangeName": "TXSE", "targetMeanPrice": 120.0,
+}  # fmt: skip
+
+
+class Companies:
+    """Yahoo's library, for a few made-up companies."""
+
+    infos: dict[str, dict[str, Any]] = {
+        "BNK": BANK,
+        "MAKE": {"quoteType": "EQUITY", "sector": "Technology", "longName": "Maker",
+                 "currentPrice": 50.0, "freeCashflow": 1000.0, "impliedSharesOutstanding": 100.0,
+                 "totalDebt": 500.0, "totalCash": 200.0, "forwardEps": 2.0},
+        "LOSS": {"quoteType": "EQUITY", "sector": "Technology", "currentPrice": 5.0,
+                 "freeCashflow": -10.0, "impliedSharesOutstanding": 100.0},
+        "ADR": {"quoteType": "EQUITY", "currentPrice": 5.0, "currency": "USD",
+                "financialCurrency": "JPY"},
+        "FUND": {"quoteType": "ETF", "regularMarketPrice": 5.0},
+        **{f"P{n}": {**BANK, "forwardPE": 8.0 + n, "trailingPE": 10.0 + n, "priceToBook": 1.0 + n}
+           for n in range(1, 7)},
+    }  # fmt: skip
+
+    def Ticker(self, symbol: str) -> Ticker:  # noqa: N802
+        return Ticker(self.infos.get(symbol, {}))
+
+
+@pytest.fixture
+def companies(monkeypatch: pytest.MonkeyPatch, backups: None) -> dict[str, tools.Tool]:
+    monkeypatch.setattr(market, "_library", Companies)
+    return tools.available(tools_setup().abilities.model_copy(update={"market_data": True}))
+
+
+@pytest.mark.parametrize("written", ["BNK, P1", '["BNK", "P1"]', ["BNK", "P1"], "(BNK) 'P1' BNK"])
+def test_symbols_however_they_are_written(companies: dict[str, tools.Tool], written: Any) -> None:
+    text = companies["get_details"].run({"symbols": written}, tools_setup()).text
+    assert "BNK Some Bank" in text and "P1 Some Bank" in text and "Not found" not in text
+
+
+def test_no_company_is_left_out_without_a_word(companies: dict[str, tools.Tool]) -> None:
+    asked = {"symbols": "P1, P2, P3, P4, P5, P6"}
+    text = companies["get_details"].run(asked, tools_setup()).text
+    assert all(f"\nP{n} Some Bank" in text for n in range(1, 7)) and "Exchange: TXSE" in text
+    assert "P/E, next 12 months: without P1 12.00, with it 11.50" in text
+    assert "Return on equity: without P1 15.00%, with it 15.00%" in text
+    many = {"symbols": " ".join(f"A{n}" for n in range(11))}
+    for name in ("get_details", "get_quote", "get_price_history"):
+        with pytest.raises(tools.ToolError, match="That is 11 symbols"):
+            companies[name].run(many, tools_setup())
+
+
+def test_a_bank_is_valued_by_its_returns(companies: dict[str, tools.Tool]) -> None:
+    asked = {
+        "symbol": "BNK", "discount_rate": "9%", "long_growth": 3,
+        "return_on_equity": "10, 15, 18", "peers": "P1, P2, P3, RY.TO, BNK",
+    }  # fmt: skip
+    with pytest.raises(tools.ToolError, match="return_on_equity is missing"):
+        companies["value_company"].run({**asked, "return_on_equity": ""}, tools_setup())
+    done = companies["value_company"].run(asked, tools_setup())
+    assert done.view is not None
+    worth = {row[0]: (row[2], row[3]) for row in done.view["rows"]}
+    # 15% earned with 80% paid out grows by 3% for good: 60 * (15% - 3%) / (9% - 3%).
+    assert worth["Middle case"] == (120.0, 20.0)
+    assert worth["Low case"][0] < 120 < worth["High case"][0]
+    # The peers average 10 times next year's 10, 12 times last year's 9 and 3 times the book's 60.
+    assert worth["P/E, next 12 months"] == (100.0, 0.0)
+    assert worth["P/E, last 12 months"] == (108.0, 8.0)
+    assert worth["Price to book"] == (180.0, 80.0)
+    assert "Peers: P1, P2, P3. Not found: RY.TO." in done.text and "$120.00, +20.0%" in done.text
+
+
+def test_other_companies_are_valued_by_their_cash(companies: dict[str, tools.Tool]) -> None:
+    value = companies["value_company"]
+    asked = {"symbol": "MAKE", "discount_rate": 8, "long_growth": 3, "growth": 3}
+    done = value.run(asked, tools_setup())
+    # 1,000 growing by 3% for good is worth 1,030 / 5%, less 300 of debt, over 100 shares.
+    assert done.view is not None and done.view["rows"][1][2] == 203.0
+    for symbol, more, problem in (
+        ("MAKE", {"growth": ""}, "growth is missing"),
+        ("MAKE", {"growth": "2, 5"}, "or three"),
+        ("MAKE", {"long_growth": 9}, "higher than the long-run growth"),
+        ("LOSS", {}, "no positive free cash flow"),
+        ("ADR", {}, "another currency"),
+        ("FUND", {}, "isn't a company"),
+    ):
+        with pytest.raises(tools.ToolError, match=problem):
+            value.run({**asked, "symbol": symbol, **more}, tools_setup())
+
+
+def test_a_banks_statements_have_its_income_and_buybacks(
+    companies: dict[str, tools.Tool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ends = [datetime(2025, 12, 31), datetime(2024, 12, 31), datetime(2021, 12, 31)]
+    empty = float("nan")
+    bank = Ticker(BANK)
+    tables = {
+        "income_stmt": {"Operating Revenue": [2.2e9, 2.0e9, empty],
+                        "Net Interest Income": [1.7e9, 1.6e9, empty]},
+        "balance_sheet": {"Stockholders Equity": [4.5e9, 3.9e9, empty]},
+        "cashflow": {"Repurchase Of Capital Stock": [-1.5e8, -6e7, empty]},
+    }  # fmt: skip
+    for name, rows in tables.items():
+        setattr(bank, name, pandas.DataFrame.from_dict(rows, orient="index", columns=ends))
+    monkeypatch.setattr(Companies, "Ticker", lambda *_: bank)
+    text = companies["get_financials"].run({"symbol": "BNK"}, tools_setup()).text
+    assert "period ending | 2025-12-31 | 2024-12-31\n" in text  # 2021 has nothing
+    assert "Operating Revenue | 2,200M | 2,000M" in text and "Net Interest Income | 1,700M" in text
+    assert "Repurchase Of Capital Stock | -150M | -60M" in text
+    tables["income_stmt"]["Total Revenue"] = [2.4e9, 2.1e9, empty]
+    bank.income_stmt = pandas.DataFrame.from_dict(  # pyright: ignore
+        tables["income_stmt"], orient="index", columns=ends
+    )
+    text = companies["get_financials"].run({"symbol": "BNK"}, tools_setup()).text
+    assert "Total Revenue | 2,400M" in text and "Operating Revenue" not in text
 
 
 def test_this_weeks_events(monkeypatch: pytest.MonkeyPatch) -> None:

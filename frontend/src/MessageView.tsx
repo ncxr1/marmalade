@@ -25,8 +25,8 @@ function Copy({ text }: { text: string }) {
   );
 }
 
-function FigureCheck({ figures }: { figures: Figures }) {
-  if (!figures.missing.length) {
+function FigureCheck({ figures: { missing, links = [] } }: { figures: Figures }) {
+  if (!missing.length && !links.length) {
     return (
       <p className="figure-check">
         <Icon name="check" size={14} /> Figures match what was looked up
@@ -34,19 +34,22 @@ function FigureCheck({ figures }: { figures: Figures }) {
     );
   }
   return (
-    <p className="figure-check warn">
+    <div className="figure-check warn">
       <Icon name="warning" size={14} />
-      Not in anything it looked up, so check before relying on: {figures.missing.join(", ")}
-    </p>
+      <div>
+        {missing.length > 0 && <p>Its own figures, not from anything it looked up: {missing.join(", ")}</p>}
+        {links.length > 0 && <p>Its own links, not from anything it looked up: {links.join(", ")}</p>}
+      </div>
+    </div>
   );
 }
 
-function Thoughts({ text, live }: { text: string; live: boolean }) {
+function Thoughts({ text, live, status }: { text: string; live: boolean; status?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="thoughts">
       <button type="button" className="disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={live ? "shimmer" : ""}>{live ? "Thinking" : "Thought it through"}</span>
+        <span className={live ? "shimmer" : ""}>{live ? status || "Thinking" : "Thought it through"}</span>
         <Icon name={open ? "down" : "right"} size={14} />
       </button>
       {open && <p>{text.trim()}</p>}
@@ -136,14 +139,14 @@ export function AssistantMessage({
   const waiting = live && !reply.content && !reply.steps.some((step) => step.ok === undefined);
   return (
     <div className={`message assistant ${last ? "last" : ""}`}>
-      {reply.reasoning.trim() && <Thoughts text={reply.reasoning} live={waiting} />}
-      <StepList steps={reply.steps} live={live} />
+      {reply.reasoning.trim() && <Thoughts text={reply.reasoning} live={waiting} status={reply.status} />}
+      <StepList steps={reply.steps} answer={reply.content} live={live} />
       {waiting && !reply.reasoning.trim() && (
         <p className="waiting" role="status">
           {reply.status ? <span className="shimmer">{reply.status}</span> : <i aria-label="Working on it" />}
         </p>
       )}
-      {reply.steps.filter(belongsWithAnswer).map((step) => (
+      {reply.steps.filter((step) => belongsWithAnswer(step, reply.content)).map((step) => (
         <View key={step.id} view={step.view!} />
       ))}
       {reply.content && <Markdown text={reply.content} live={live} />}
