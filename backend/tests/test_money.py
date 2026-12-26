@@ -319,7 +319,9 @@ def test_one_month_can_be_asked_for_with_everything_in_it(
     monkeypatch.setattr(insights, "today", lambda: DAY)
     monkeypatch.setattr(tools, "today", lambda: DAY)
     spending = tools.available(tools_setup().abilities)["get_spending"]
-    may = spending.run({"month": "2026-05"}, tools_setup()).text
+    one = spending.run({"month": "2026-05"}, tools_setup())
+    may = one.text
+    assert one.view and one.view["title"] == "Spending in May 2026"
     # The seventh biggest category is still there, and nothing from another month.
     assert "Groceries $7.00" in may and "Jun" not in may and "added together" not in may
     both = spending.run({"months": 2}, tools_setup()).text
@@ -785,6 +787,10 @@ def test_details_of_a_holding(
                 "yield": 0.011, "totalAssets": 5e11, "fiftyTwoWeekLow": 200},
         "OLD": {"quoteType": "EQUITY", "trailingPE": float("nan"), "marketCap": 1e9,
                 "earningsTimestampStart": 1000000000, "dividendYield": 2.5},
+        "FRAC": {"quoteType": "EQUITY", "dividendYield": 0.02, "dividendRate": 1.0,
+                 "currentPrice": 50.0, "currency": "USD"},
+        "PENCE": {"quoteType": "EQUITY", "dividendYield": 4.0, "dividendRate": 1.0,
+                  "currentPrice": 2500.0, "currency": "GBp"},
     }  # fmt: skip
 
     class Library:
@@ -803,6 +809,7 @@ def test_details_of_a_holding(
     }  # fmt: skip
     # What isn't known is left out, and so is an earnings date that has passed.
     assert facts("OLD") == {"source": "Yahoo Finance", "Market value": 1e9, "Dividend yield": 2.5}
+    assert facts("FRAC")["Dividend yield"] == 2.0 and facts("PENCE")["Dividend yield"] == 4.0
     assert facts("KO")["source"] == "TradingView" and facts("KO")["Beta"] == 0.4
     assert client.get("/api/portfolio/details", params={"symbol": "RY.TO"}).status_code == 404
     shown = tools.available(tools_setup().abilities.model_copy(update={"market_data": True}))
@@ -875,6 +882,7 @@ def test_a_bank_is_valued_by_its_returns(companies: dict[str, tools.Tool]) -> No
     worth = {row[0]: (row[2], row[3]) for row in done.view["rows"]}
     # 15% earned with 80% paid out grows by 3% for good: 60 * (15% - 3%) / (9% - 3%).
     assert worth["Middle case"] == (120.0, 20.0)
+    assert worth[tools.AS_NOW] == (120.0, 20.0) and "It earns 15.0% on its equity now" in done.text
     assert worth["Low case"][0] < 120 < worth["High case"][0]
     # The peers average 10 times next year's 10, 12 times last year's 9 and 3 times the book's 60.
     assert worth["P/E, next 12 months"] == (100.0, 0.0)
@@ -918,6 +926,7 @@ def test_a_banks_statements_have_its_income_and_buybacks(
     monkeypatch.setattr(Companies, "Ticker", lambda *_: bank)
     text = companies["get_financials"].run({"symbol": "BNK"}, tools_setup()).text
     assert "period ending | 2025-12-31 | 2024-12-31\n" in text  # 2021 has nothing
+    assert "has no more than these 2 periods" in text
     assert "Operating Revenue | 2,200M | 2,000M" in text and "Net Interest Income | 1,700M" in text
     assert "Repurchase Of Capital Stock | -150M | -60M" in text
     tables["income_stmt"]["Total Revenue"] = [2.4e9, 2.1e9, empty]

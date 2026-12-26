@@ -25,6 +25,7 @@ BENCHMARK = "SPY"
 BENCHMARK_ZONE = "America/New_York"
 SYMBOL = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$")
 RANGES = {"1m": 31, "3m": 92, "6m": 183, "1y": 366, "5y": 1827}
+SPOKEN = {"1m": "month", "3m": "3 months", "6m": "6 months", "1y": "year", "5y": "5 years"}
 YAHOO = "Yahoo Finance"
 COINS = {"BTC", "ETH", "SOL", "ADA", "XRP", "DOGE", "LTC", "DOT", "AVAX", "LINK"}
 
@@ -350,6 +351,11 @@ def _yahoo_details(symbol: str) -> Details | None:
     except Exception:
         return None
     kind = KINDS.get(str(info.get("quoteType")), "other")
+    currency = str(info.get("currency") or "USD")
+    rate, price = _number(info.get("dividendRate")), _number(info.get("currentPrice"))
+    # Yahoo gives some yields as 0.02 and others as 2.0. This can't be used for a price in pence.
+    if rate and price and currency.isupper() and currency != "ILA":
+        info["dividendYield"] = rate / price * 100
     lines = {"stock": COMPANY, "crypto": COIN, "etf": FUND, "fund": FUND}.get(kind, [])
     facts = _facts(info, [*lines, *EVERYTHING, *(MOVES if kind != "crypto" else [])])
     if not facts:
@@ -358,7 +364,7 @@ def _yahoo_details(symbol: str) -> Details | None:
         symbol=symbol,
         name=str(info.get("longName") or info.get("shortName") or symbol),
         kind=kind,
-        currency=str(info.get("currency") or "USD"),
+        currency=currency,
         sector=str(info.get("sector") or ""),
         industry=str(info.get("industry") or ""),
         about=str(info.get("longBusinessSummary") or info.get("description") or ""),
@@ -488,6 +494,7 @@ class Basis(BaseModel):
     earned: float | None  # over the last 12 months
     expected: float | None  # next year
     book: float | None
+    returns: float | None  # on equity, as a fraction
     paid_out: float
     cash_flow: float | None  # the whole company's, like the ones below
     net_debt: float
@@ -520,6 +527,7 @@ def basis(symbol: str) -> Basis:
         earned=get("trailingEps"),
         expected=get("forwardEps"),
         book=get("bookValue"),
+        returns=get("returnOnEquity"),
         paid_out=min(max(get("payoutRatio") or 0, 0), 1),
         cash_flow=cash_flow,
         net_debt=(get("totalDebt") or 0) - (get("totalCash") or 0),

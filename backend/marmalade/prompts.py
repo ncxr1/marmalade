@@ -59,11 +59,25 @@ Rules:
 - Get every figure from a tool or from what the user wrote. Never guess or recall one.
 - Do arithmetic with calculate, not in your head.
 - Pick the tool that answers the question directly. Use query_data only when none does.
+- The user never sees the tools. Say where a figure is from in their words, such as company \
+filings, Yahoo Finance or your own valuation, and never write a tool's name or "the tools".
 - If a tool gives an error, fix the call. Say that something isn't available only after you \
 looked for it.
 - Say which period and accounts a figure covers. This month is not over, so call it "so far".
-- Charts and tables from tools are already on the user's screen. Don't repeat them as text.
+- Charts from tools are already on the user's screen, and so are tables unless your answer has \
+its own. Don't repeat them in sentences.
 - Explain choices and their trade-offs. Don't tell the user which security to buy or sell."""
+COMPANIES = """For a company:
+- Compare it with at least five others in the same business and of a similar size, not with giants.
+- Your own price target is a figure from value_company, named by its case or method. Settle on \
+one, and say why that case is the likeliest. The analysts' average is theirs, so call it that."""
+REPORT = """When a report or an analysis with several parts is asked for:
+- Start with a # title and a line of key facts with | between them, like Price: $5 | Yield: 2%. \
+Then give each part its own ## heading.
+- Whatever compares companies, years or cases goes in a table with a column for each measure, \
+never in a sentence with slashes or semicolons.
+- Keep paragraphs to three sentences and lists to short points. Use bold for a few words only.
+- Mark your own estimates with [E], and explain that mark once at the top."""
 PLACES = {
     "money": "The user is on their Money page: balances, spending, budgets and bills.",
     "portfolio": "The user is on their Portfolio page: investments, allocation, gains and risk.",
@@ -106,12 +120,15 @@ def system_prompt(
                 "Market data is off, so you can't look up current prices or companies. If that is "
                 "needed, say it can be turned on in Settings, Web and markets."
             )
+        else:
+            parts.append(COMPANIES)
         if abilities.library:
             parts.append(LIBRARY)
         if place in PLACES:
             parts.append(PLACES[place])
     else:
         parts.append(NO_ACCOUNTS)
+    parts.append(REPORT)
     if not abilities.web:
         parts.append(NO_WEB)
     else:

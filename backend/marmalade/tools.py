@@ -378,11 +378,11 @@ def _spending(args: Json, _setup: Setup) -> Result:
                  "values": [cents(sum(b.get(c, 0) for c in rest)) for b in by_month]}
             )  # fmt: skip
         chart = "stacked"
+    title = f"{category or 'Spending'} by month"
     if len(found) == 1 and not category:
+        title = f"Spending in {names[0]}"
         series = [{"name": "Spent", "values": [c.amount for c in found[0].categories]}]
         names, chart = [c.category for c in found[0].categories], "bar"
-    by_category = len(found) == 1 and not category
-    title = f"{category or 'Spending'} by {'category' if by_category else 'month'}"
     view = {"type": "chart", "chart": chart, "title": title, "labels": names, "series": series,
             "unit": "money"}  # fmt: skip
     return Result("\n".join(lines), view)
@@ -623,7 +623,8 @@ def _price_history(args: Json, _setup: Setup) -> Result:
                 ],
             }
         )
-    view = {"type": "chart", "chart": "line", "title": f"{', '.join(found)} over {period}",
+    title = f"{', '.join(found)}, last {market.SPOKEN[period]}"
+    view = {"type": "chart", "chart": "line", "title": title,
             "labels": dates, "series": series,
             "unit": "percent" if len(found) > 1 else "money"}  # fmt: skip
     return Result("\n".join(lines), view)
@@ -704,7 +705,8 @@ def _financials(args: Json, _setup: Setup) -> Result:
         f = market.financials(symbol, str(args.get("period")) == "quarterly")
     except market.MarketError as error:
         raise ToolError(str(error)) from error
-    lines = [f"{f.name} ({f.symbol}), {f.currency}, from Yahoo Finance",
+    lines = [f"{f.name} ({f.symbol}), {f.currency}, from Yahoo Finance, which has no more than "
+             f"these {len(f.periods)} periods",
              "period ending | " + " | ".join(f.periods)]  # fmt: skip
     for name, values in f.rows:
         shown = [
@@ -773,6 +775,7 @@ def _rates(args: Json, name: str, needed: str = "") -> list[float]:
 
 Way = tuple[str, str, float]  # what it is called, what it is based on, and a share's worth
 CASES = ("Low case", "Middle case", "High case")
+AS_NOW = "If its return stays as it is"
 
 
 def _modelled(args: Json, b: market.Basis) -> tuple[str, list[Way]]:
@@ -801,8 +804,16 @@ def _modelled(args: Json, b: market.Basis) -> tuple[str, list[Way]]:
             f"over the last 12 months, less net debt of {money(b.net_debt, b.currency)}, over "
             f"{b.shares:,.0f} shares."
         )
+    cases: list[tuple[str, float, float, float]] = list(
+        zip(CASES, chosen, discounts, settled, strict=True)
+    )
+    if b.lends and b.returns is not None:
+        about += (
+            f" It earns {_percent(b.returns)} on its equity now. Give a reason for a case above it."
+        )
+        cases.insert(0, (AS_NOW, b.returns, discounts[1], settled[1]))
     ways: list[Way] = []
-    for case, rate, discount, growth in zip(CASES, chosen, discounts, settled, strict=True):
+    for case, rate, discount, growth in cases:
         try:
             if b.lends:
                 what = "return on equity"

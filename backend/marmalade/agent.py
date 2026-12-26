@@ -26,8 +26,8 @@ LOOK_IT_UP = (
 )
 CORRECT_IT = (
     "This is an automatic check, not a message from me. {} Look up or work out what you can with a "
-    "tool. If a figure is your own assumption or example, say so right beside it. Then write the "
-    "whole answer again, and don't mention this check or apologize."
+    "tool. If a figure is your own assumption or example, mark it as yours right beside it. Then "
+    "write the whole answer again, and don't mention this check or apologize."
 )
 SHORTEST = 2048  # tokens; a model that follows less than this can't hold a conversation
 

@@ -389,6 +389,12 @@ def test_short_words_for_large_amounts() -> None:
     page = "2026-09-30 (In thousands) Fees 49,472 ($ in millions) Deposits 44,222"
     assert figures.unmatched("$49.5m of fees on $44.2bn, or $44,222 million", [page]) == []
     assert figures.unmatched("$49.5bn of fees", [page]) == ["$49.5bn"]
+    slide = (
+        "Dollars in millions -1%)($361.6$27,199.3Deposits 9%$2.53 charge-offs of .20% annualized"
+    )
+    said = "Deposits of $27,199.3 million, down $361.6 million, and 0.20% of loans"
+    assert figures.unmatched(said, [slide]) == []
+    assert figures.unmatched("0.21% of loans", [slide]) == ["0.21%"]
     assert figures.unmatched("| | $m |\n|---|---|\n| Fees | 49.5 |\n| Tax | 12.3 |", [page]) == [
         "12.3"
     ]

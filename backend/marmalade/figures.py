@@ -12,7 +12,8 @@ from dataclasses import dataclass, replace
 from itertools import combinations, permutations
 
 NUMBER = re.compile(
-    r"(?:(?<![\w.,-])|(?<=\d-)(?=[$€£]))(?P<sign>[-−+]?)\s?(?P<symbol>[$€£]?)\s?(?P<digits>\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:(?<![\w.,-])|(?<=\d-)(?=[$€£]))(?P<sign>[-−+]?)\s?(?P<symbol>[$€£]?)\s?"
+    r"(?P<digits>\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))"
     r"(?P<decimals>\.\d+)?(?P<scale>\s?(?:thousand|million|billion|trillion|(?:[KkMmBbTt]|[BbMmTt]n|MM)(?!\w)))?"
     r"(?P<percent>\s?%|\s?percent\b)?(?!\w|[.,]\d)"
 )
@@ -24,6 +25,8 @@ DATES = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:st|nd|rd|th)?"
     r"(?:, \d{4})?\b"
 )
+# Text taken from slides and tables runs together, as in "$361.6$27,199.3Deposits".
+GLUED = re.compile(r"(?<=\d)(?=[$€£]|[A-Z][a-z]{2})")
 STATED_IN = re.compile(r"\bin (thousands|millions|billions)\b", re.IGNORECASE)
 HEADED = re.compile(r"[$€£]\s?(thousand|million|billion|k|mm|mn|m|bn|b)s?\b", re.IGNORECASE)
 CHANCE = 0.25  # the most accidental matches expected near a figure for a match to mean much
@@ -83,7 +86,7 @@ def _prose(answer: str) -> str:
 
 def _given(source: str) -> set[float]:
     """The figures in a result. Company statements say that theirs are in thousands or millions."""
-    first, *rest = STATED_IN.split(DATES.sub(" ", source))
+    first, *rest = STATED_IN.split(DATES.sub(" ", GLUED.sub(" ", source)))
     values = {f.value for f in find(first)}
     for unit, text in zip(rest[::2], rest[1::2], strict=True):
         for figure in find(text):

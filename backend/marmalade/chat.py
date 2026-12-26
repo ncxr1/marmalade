@@ -166,7 +166,7 @@ def _save(conversation_id: str, turn: agent.Turn) -> int | None:
 async def reply_events(conversation_id: str) -> AsyncGenerator[str]:
     """Stream the model's reply as server-sent events and save it.
 
-    If the browser stops listening (the stop button), whatever was written so far is kept.
+    If the window stops listening (the stop button), whatever was written so far is kept.
     """
     turn: agent.Turn | None = None
     saved = False
