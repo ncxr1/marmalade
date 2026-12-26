@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.Basic
+
+Column {
+    id: composer
+
+    property string chatId
+    property string mode: "chat"
+    property bool modes: true
+    readonly property bool busy: (Store.threads[chatId] ?? Store.blank).reply !== null
+    readonly property bool finance: mode === "finance"
+    readonly property bool web: Boolean(Store.settings?.web_search)
+    signal sent(string text)
+    signal modeChosen(string mode)
+
+    spacing: 8
+
+    function send() {
+        if (busy || !field.text.trim())
+            return;
+        const text = field.text;
+        field.clear();
+        sent(text);
+    }
+    function focusField() { field.forceActiveFocus(); }
+
+    component Toggle: AbstractButton {
+        id: toggle
+        property string glyph
+        property bool on: false
+        property string about
+        implicitHeight: 34
+        leftPadding: 10
+        rightPadding: 12
+        hoverEnabled: true
+        readonly property color ink: on ? Theme.brand : hovered ? Theme.text : Theme.dim
+        background: Rectangle {
+            radius: 17
+            color: toggle.on ? Theme.brandSoft : toggle.hovered ? Theme.soft : "transparent"
+            border.color: Theme.series[0]
+            border.width: toggle.visualFocus ? 2 : 0
+        }
+        contentItem: Row {
+            spacing: 6
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: toggle.glyph
+                size: 16
+                color: toggle.ink
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: toggle.text
+                color: toggle.ink
+            }
+        }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        Tip {
+            visible: toggle.hovered
+            text: toggle.about
+        }
+    }
+
+    Text {
+        width: parent.width
+        visible: text !== ""
+        text: Store.hurdle || Store.problem
+        color: Store.hurdle ? Theme.dim : Theme.bad
+        wrapMode: Text.Wrap
+    }
+    Rectangle {
+        width: parent.width
+        height: box.height + 62
+        radius: 26
+        color: Theme.raised
+        border.color: Theme.strong
+
+        TapHandler { onTapped: field.forceActiveFocus() }
+        Flickable {
+            id: box
+            x: 16
+            y: 12
+            width: parent.width - 32
+            height: Math.min(field.implicitHeight, 220)
+            contentHeight: field.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: Bar {}
+            TextArea.flickable: TextArea {
+                id: field
+                focus: true
+                color: Theme.text
+                font.pixelSize: 16
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+                placeholderText: composer.finance && composer.modes ? "Ask about your money" : "Ask anything"
+                placeholderTextColor: Theme.dim
+                selectionColor: Theme.selection
+                selectedTextColor: Theme.text
+                padding: 2
+                background: null
+                Keys.onReturnPressed: event => {
+                    if (event.modifiers & Qt.ShiftModifier)
+                        event.accepted = false;
+                    else
+                        composer.send();
+                }
+                Keys.onEnterPressed: composer.send()
+            }
+        }
+        Row {
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: 10; bottomMargin: 10 }
+            Toggle {
+                visible: composer.modes
+                text: "Finance"
+                glyph: "portfolio"
+                on: composer.finance
+                about: on ? "Finance is on: it can look things up in your accounts" : "Turn on Finance to ask about your own accounts"
+                onClicked: composer.modeChosen(on ? "chat" : "finance")
+            }
+            Toggle {
+                text: "Web"
+                glyph: "globe"
+                on: composer.web
+                about: on ? "Web is on: it can search the internet when it needs to" : "Turn on Web to let it search the internet"
+                onClicked: Store.set({ web_search: !on })
+            }
+        }
+        AbstractButton {
+            id: go
+            anchors { right: parent.right; bottom: parent.bottom; margins: 10 }
+            width: 34
+            height: 34
+            enabled: composer.busy || field.text.trim() !== ""
+            opacity: enabled ? 1 : 0.25
+            hoverEnabled: true
+            text: composer.busy ? "Stop" : "Send"
+            onClicked: composer.busy ? Client.stop(composer.chatId) : composer.send()
+            background: Rectangle {
+                radius: 17
+                color: Theme.action
+            }
+            contentItem: Item {
+                Icon {
+                    anchors.centerIn: parent
+                    visible: !composer.busy
+                    name: "up"
+                    color: Theme.onAction
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    visible: composer.busy
+                    width: 11
+                    height: 11
+                    radius: 2
+                    color: Theme.onAction
+                }
+            }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            Tip {
+                visible: go.hovered
+                text: go.text
+            }
+        }
+    }
+}

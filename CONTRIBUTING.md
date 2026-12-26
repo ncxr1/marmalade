@@ -21,7 +21,7 @@ cd marmalade
 ./check
 ```
 
-This runs ruff (lint and format), pyright and pytest for the backend, and eslint, tsc and Vitest for the frontend. It prints each step and lists any that failed.
+This runs ruff (lint and format), pyright and pytest for the backend, eslint, tsc and Vitest for the frontend, and builds and tests the desktop app. It prints each step and lists any that failed.
 
 `./check --quick` skips pyright and the tests. The commit hook installed by `./check --install-hooks` runs the quick version and refuses the commit if something fails.
 
@@ -29,7 +29,7 @@ There is no CI yet. Please run `./check` before you push.
 
 ## Conventions
 
-- Add `# SPDX-License-Identifier: AGPL-3.0-or-later` (or `//` in TypeScript) at the top of each source file.
+- Add `# SPDX-License-Identifier: AGPL-3.0-or-later` (or `//` in TypeScript, C++ and QML) at the top of each source file.
 - Python: ruff formats it, and `marmalade/` is type-checked strictly with pyright.
 - Add a test for logic you add.
 - Commit messages are one short line, with no description.

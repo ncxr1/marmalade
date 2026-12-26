@@ -37,7 +37,11 @@ cd marmalade
 
 Then open <http://127.0.0.1:8000>. Ctrl+C stops it.
 
-On Linux you can have it as a desktop app instead: `./app install` adds Marmalade to your app menu and desktop. It opens in its own window and stops when you close it. The window needs Chrome, Chromium, Brave or Edge.
+On Linux you can have it as a native desktop app instead. `./app install` builds it and adds Marmalade to your app menu and desktop. It stops when you close its window. It needs Qt 6.8, which on Debian is:
+
+```bash
+sudo apt install cmake g++ ninja-build qt6-declarative-dev qt6-svg-plugins qml6-module-qtquick-controls qml6-module-qtquick-dialogs
+```
 
 ## Use it
 
@@ -50,7 +54,7 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Command | What it does |
 | --- | --- |
 | `./start` | Builds the frontend and runs everything as one local process on port 8000. |
-| `./app` | Opens Marmalade in its own window. |
+| `./app` | Opens the desktop app. |
 | `./dev` | Development mode with auto-reload. Open <http://127.0.0.1:5173>. |
 | `./check` | Runs every lint, type check and test. |
 

@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "writer.h"
+
+#include <QClipboard>
+#include <QDateTime>
+#include <QDir>
+#include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QTextDocument>
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+#include "format.h"
+#include "markdown.h"
+#include "paper.h"
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QVariantList parts(const md::Blocks &blocks, const md::Look &look)
+{
+    QVariantList out;
+    md::Blocks text;
+    const auto flush = [&] {
+        if (!text.empty())
+            out << QVariantMap{{u"kind"_s, u"text"_s}, {u"html"_s, md::html(text, look)}};
+        text.clear();
+    };
+    for (const md::Block &block : blocks) {
+        const QList<md::Fact> facts = block.kind == md::Block::Paragraph ? md::facts(block.text) : QList<md::Fact>{};
+        if (block.kind == md::Block::Table) {
+            flush();
+            QVariantList head, rows, right;
+            for (const QString &cell : block.head)
+                head << md::inlineHtml(cell, look);
+            for (const QStringList &row : block.rows) {
+                QVariantList cells;
+                for (const QString &cell : row)
+                    cells << md::inlineHtml(format::label(cell), look);
+                rows << QVariant(cells);
+            }
+            for (const bool one : block.right)
+                right << one;
+            out << QVariantMap{{u"kind"_s, u"table"_s}, {u"head"_s, head}, {u"rows"_s, rows}, {u"right"_s, right}};
+        } else if (!facts.isEmpty()) {
+            flush();
+            QVariantList items;
+            for (const md::Fact &fact : facts)
+                items << QVariantMap{{u"label"_s, fact.label}, {u"value"_s, md::inlineHtml(format::label(fact.value), look)}, {u"note"_s, fact.note}};
+            out << QVariantMap{{u"kind"_s, u"facts"_s}, {u"items"_s, items}};
+        } else {
+            text.push_back(block);
+        }
+    }
+    flush();
+    return out;
+}
+
+/// A file name in Downloads that isn't taken.
+QString freePath(QString name, const QString &ending)
+{
+    static const QRegularExpression odd(u"[^\\w .,&()-]+"_s, QRegularExpression::UseUnicodePropertiesOption);
+    name = name.replace(odd, u" "_s).simplified().left(80).trimmed();
+    if (name.isEmpty() || name.startsWith(u'.'))
+        name.prepend(u"Marmalade"_s);
+    const QDir folder(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+    folder.mkpath(u"."_s);
+    QString path = folder.filePath(name + u'.' + ending);
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = folder.filePath(u"%1 (%2).%3"_s.arg(name).arg(n).arg(ending));
+    return path;
+}
+
+} // namespace
+
+QVariantMap Writer::read(const QString &text, bool live, const QVariantMap &colors) const
+{
+    const auto name = [&](const QString &key) { return colors[key].value<QColor>().name(); };
+    const md::Look look{name(u"brand"_s), name(u"dim"_s), name(u"soft"_s), 16};
+    const md::Document doc = md::read(text, live);
+    QVariantList sections;
+    for (const md::Section &section : doc.sections)
+        sections << QVariantMap{{u"number"_s, section.number}, {u"title"_s, section.title}, {u"parts"_s, parts(section.blocks, look)}};
+    return {{u"report"_s, doc.report}, {u"title"_s, doc.title}, {u"subtitle"_s, doc.subtitle},
+            {u"lead"_s, parts(doc.lead, look)}, {u"sections"_s, sections}};
+}
+
+bool Writer::hasTable(const QString &text) const
+{
+    return std::ranges::any_of(md::parse(text), [](const md::Block &block) { return block.kind == md::Block::Table; });
+}
+
+QVariantList Writer::columns(const QStringList &head, const QVariantList &rows, const QVariantList &right, double width, int size) const
+{
+    constexpr double PADDING = 18;
+    static const QRegularExpression tags(u"<[^>]*>"_s);
+    static const QRegularExpression space(u"\\s+"_s);
+    QFont font = QGuiApplication::font();
+    font.setPixelSize(size);
+    font.setBold(true); // some cells are
+    const QFontMetricsF metrics(font);
+    const qsizetype count = head.size();
+    QList<double> natural(count, 0), least(count, 0);
+    const auto measure = [&](qsizetype c, const QString &html) {
+        QString text = html;
+        text.remove(tags);
+        natural[c] = std::max(natural[c], metrics.horizontalAdvance(text) + PADDING);
+        for (const QString &word : text.split(space))
+            least[c] = std::max(least[c], metrics.horizontalAdvance(word) + PADDING);
+    };
+    for (qsizetype c = 0; c < count; ++c) {
+        measure(c, head[c]);
+        for (const QVariant &row : rows)
+            measure(c, row.toList().value(c).toString());
+        if (right.value(c).toBool())
+            least[c] = natural[c]; // figures stay on one line
+    }
+    const double wanted = std::accumulate(natural.begin(), natural.end(), 0.0);
+    const double needed = std::accumulate(least.begin(), least.end(), 0.0);
+    QVariantList out;
+    for (qsizetype c = 0; c < count; ++c) {
+        double room = least[c];
+        if (wanted <= width)
+            room = natural[c] + (width - wanted) / double(count);
+        else if (needed < width)
+            room = least[c] + (natural[c] - least[c]) * (width - needed) / (wanted - needed);
+        out << std::floor(room); // whole pixels, so that together they never go past the edge
+    }
+    return out;
+}
+
+QString Writer::cell(const QVariant &value, const QString &unit) const { return format::cell(value, unit); }
+
+QString Writer::money(double value, const QString &currency, int digits) const { return format::money(value, currency, digits); }
+QString Writer::percent(double rate, int digits, bool sign) const { return format::percent(rate, digits, sign); }
+QString Writer::number(double value, int digits) const { return format::number(value, digits); }
+QString Writer::date(const QString &iso) const { return format::label(iso.left(iso.size() == 7 ? 7 : 10)); }
+QString Writer::fact(const QVariant &value, const QString &unit, const QString &currency) const
+{
+    return format::fact(value, unit, currency);
+}
+
+QVariantMap Writer::saveCsv(const QString &name, const QVariantList &rows) const
+{
+    QString text;
+    for (const QVariant &row : rows) {
+        QStringList cells;
+        for (const QVariant &value : row.toList()) {
+            QString cell = value.toString();
+            // A spreadsheet would run a text that starts like a formula.
+            if (value.typeId() == QMetaType::QString && !cell.isEmpty() && u"=+-@\t"_s.contains(cell[0]))
+                cell.prepend(u'\'');
+            if (cell.contains(u'"') || cell.contains(u',') || cell.contains(u'\n'))
+                cell = u'"' + cell.replace(u'"', u"\"\""_s) + u'"';
+            cells << cell;
+        }
+        text += cells.join(u',') + u"\r\n"_s;
+    }
+    const QString path = freePath(name, u"csv"_s);
+    QFile file(path);
+    const QByteArray bytes = text.toUtf8();
+    const bool saved = file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    return {{u"path"_s, saved ? path : QString()}, {u"problem"_s, saved ? QString() : u"The file couldn't be saved in %1."_s.arg(path)}};
+}
+
+void Writer::tidy(QQuickTextDocument *document) const
+{
+    document->textDocument()->setIndentWidth(24);
+    document->textDocument()->setDocumentMargin(0);
+}
+
+void Writer::copy(const QString &text) const { QGuiApplication::clipboard()->setText(text); }
+
+QVariantMap Writer::savePdf(const QString &title, const QString &content, const QString &created, const QVariantList &charts,
+                            const QStringList &figures) const
+{
+    const md::Document doc = md::read(content);
+    const QDateTime when = QDateTime::fromString(created, Qt::ISODate).toLocalTime();
+    Paper paper{title, content, when.isValid() ? when.date() : QDate::currentDate(), {}, figures};
+    for (const QVariant &view : charts)
+        paper.charts << Chart::from(view.toMap());
+
+    const QString path = freePath(doc.title.isEmpty() ? title : doc.title, u"pdf"_s);
+    const QString problem = paper.save(path);
+    return {{u"path"_s, problem.isEmpty() ? path : QString()}, {u"name"_s, QFileInfo(path).fileName()}, {u"problem"_s, problem}};
+}

@@ -38,6 +38,9 @@ if [ "$quick" -eq 0 ]; then
   step "pyright"       backend  uv run pyright
   step "pytest"        backend  uv run pytest -q
   step "vitest"        frontend pnpm --silent test
+  step "app setup"     native   cmake -S . -B build -G Ninja --log-level=WARNING
+  step "app build"     native   cmake --build build
+  step "app tests"     native   ctest --test-dir build --output-on-failure -j 2
 fi
 
 echo

@@ -9,6 +9,9 @@ __pycache__/
 node_modules/
 dist/
 
+# native app
+native/build/
+
 # secrets and local data
 .env
 *.db

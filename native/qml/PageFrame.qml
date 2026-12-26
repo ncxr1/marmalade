@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.Basic
+
+// What the Money and Portfolio pages share: a title with actions, and the assistant beside them.
+Item {
+    id: frame
+
+    property string title
+    property string place
+    property string greeting
+    property var ideas: []
+    property alias actions: extra.data
+    default property alias parts: body.data
+    // undefined: the page's latest chat, "": a new one
+    property var chosen: undefined
+    readonly property string latest: Store.chats.find(c => c.place === place)?.id ?? ""
+    readonly property string chatId: chosen === undefined || (chosen && !Store.chats.some(c => c.id === chosen)) ? latest : chosen
+
+    Flickable {
+        id: scroller
+        anchors { fill: parent; rightMargin: side.visible ? side.width : 0 }
+        contentHeight: body.y + body.height + 60
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: Bar {}
+
+        Text {
+            x: 32
+            y: 20
+            text: frame.title
+            color: Theme.text
+            font.pixelSize: 24
+            font.bold: true
+        }
+        Row {
+            anchors { right: parent.right; rightMargin: 32 }
+            y: 18
+            spacing: 6
+            Row {
+                id: extra
+                spacing: 6
+            }
+            IconButton {
+                anchors.verticalCenter: parent.verticalCenter
+                glyph: Store.hidden ? "eyeOff" : "eye"
+                text: Store.hidden ? "Show amounts" : "Hide amounts"
+                onClicked: Store.set({ hide_amounts: !Store.hidden })
+            }
+            PillButton {
+                text: "Assistant"
+                primary: Store.assistant
+                onClicked: Store.assistant = !Store.assistant
+            }
+        }
+        Column {
+            id: body
+            x: 32
+            y: 72
+            width: scroller.width - 64
+            spacing: 28
+        }
+    }
+    Rectangle {
+        id: side
+        visible: Store.assistant
+        anchors.right: parent.right
+        width: Math.min(460, frame.width * 0.45)
+        height: parent.height
+        color: Theme.bg
+        Rectangle {
+            width: 1
+            height: parent.height
+            color: Theme.line
+        }
+        ModelMenu {
+            x: 8
+            y: 8
+            width: Math.min(implicitWidth, parent.width - 120)
+        }
+        Row {
+            anchors { right: parent.right; rightMargin: 8 }
+            y: 10
+            IconButton {
+                visible: frame.chatId !== ""
+                glyph: "edit"
+                text: "New chat"
+                onClicked: frame.chosen = ""
+            }
+            IconButton {
+                visible: frame.chatId !== ""
+                glyph: "chat"
+                text: "Open as a full chat"
+                onClicked: Store.go(frame.chatId)
+            }
+            IconButton {
+                glyph: "close"
+                text: "Hide assistant"
+                onClicked: Store.assistant = false
+            }
+        }
+        Chat {
+            anchors { fill: parent; topMargin: 52; leftMargin: 1 }
+            chatId: frame.chatId
+            onChatIdChanged: if (chatId && !(Store.threads[chatId] ?? Store.blank).loaded) Store.load(chatId)
+            mode: "finance"
+            modes: false
+            place: frame.place
+            greeting: frame.greeting
+            ideas: frame.ideas
+            onCreated: id => {
+                frame.chosen = id;
+                Store.refreshChats();
+            }
+        }
+    }
+}
