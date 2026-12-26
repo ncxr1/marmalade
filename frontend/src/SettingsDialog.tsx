@@ -508,26 +508,25 @@ const SERVICES: readonly { id: KeyedService; name: string; about: string; page: 
   {
     id: "tinyfish",
     name: "TinyFish",
-    about: "Searches the web and reads pages. The free plan covers 500 searches an hour.",
+    about: "Web search.",
     page: "https://agent.tinyfish.ai/sign-up",
   },
   {
     id: "exa",
     name: "Exa",
-    about: "Searches the web and reads pages. Works without a key too, up to a daily limit.",
+    about: "Web search.",
     page: "https://dashboard.exa.ai/api-keys",
   },
   {
     id: "tavily",
     name: "Tavily",
-    about: "Searches the web and reads pages. The free plan covers 1,000 searches a month.",
+    about: "Web search.",
     page: "https://app.tavily.com/home",
   },
   {
     id: "firecrawl",
     name: "Firecrawl",
-    about:
-      "Company filings, earnings calls, insider trades, interest rates and inflation, in Finance mode. Each lookup uses some of your monthly credits.",
+    about: "Finance search.",
     page: "https://www.firecrawl.dev/app/api-keys",
   },
 ];
@@ -547,7 +546,7 @@ function Sources({ all, change }: PartProps) {
       {settings.web_search && (
         <Row
           title="Search with"
-          text={`Automatic starts with ${names[0]}${names.length > 1 ? `, and goes on to ${names.slice(1).join(", then ")} if that can't answer` : ""}.`}
+          text={`Automatic uses everything you have${names.length > 1 ? ", in this order" : ""}: ${names.join(", ")}.`}
         >
           <Select
             label="Search with"
