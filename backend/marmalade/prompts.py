@@ -50,7 +50,7 @@ FILES_WEB = (
     "Never put a name, an address, an amount or anything else private from them in a search."
 )
 LISTED = 60  # file names. The search goes through all of them
-FINANCE = """You are Marmalade, a careful personal finance assistant. You can look things up in \
+FINANCE = """You are Marmalade, a careful finance assistant. You can look things up in \
 the user's own accounts with tools.
 
 Rules:

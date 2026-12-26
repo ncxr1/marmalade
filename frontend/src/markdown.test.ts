@@ -10,13 +10,32 @@ describe("parseBlocks", () => {
     expect(blocks[1]).toEqual({
       kind: "list",
       ordered: true,
-      items: ["**Flour**: 2 cups", "**Sugar**: 1 cup"],
+      items: [
+        { text: "**Flour**: 2 cups", inside: [] },
+        { text: "**Sugar**: 1 cup", inside: [] },
+      ],
     });
   });
 
   it("keeps a list together across blank lines", () => {
     const blocks = parseBlocks("- one\n\n- two");
-    expect(blocks).toEqual([{ kind: "list", ordered: false, items: ["one", "two"] }]);
+    const items = ["one", "two"].map((text) => ({ text, inside: [] }));
+    expect(blocks).toEqual([{ kind: "list", ordered: false, items }]);
+  });
+
+  it("puts indented points under the point they belong to", () => {
+    const list = (...items: [string, unknown[]][]) => ({
+      kind: "list",
+      ordered: false,
+      items: items.map(([text, inside]) => ({ text, inside })),
+    });
+    expect(parseBlocks("- Costs: $30\n  - Notary $10\n  - Moving $20\n- Repairs: $5\n\nTotal: $35")).toEqual([
+      list(["Costs: $30", [list(["Notary $10", []], ["Moving $20", []])]], ["Repairs: $5", []]),
+      { kind: "paragraph", text: "Total: $35" },
+    ]);
+    // Numbers go on after the points under them, also when those aren't indented.
+    expect(parseBlocks("1. One\n   - a\n\n2. Two")).toMatchObject([{ items: [{ text: "One" }, { text: "Two" }] }]);
+    expect(parseBlocks("1. One\n- a\n2. Two")).toMatchObject([{ ordered: true }, { ordered: false }, { start: 2 }]);
   });
 
   it("handles a code block that has not closed yet while streaming", () => {

@@ -232,19 +232,17 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
                 </text>
               </g>
             ))}
-            {spaced(count, inner, widest)
-              .filter((i) => i === count - 1 || !atEdge || x(i) + widest / 2 < edge - widest)
-              .map((i) => (
-                <text
-                  key={i}
-                  className="tick"
-                  x={atEdge && i === count - 1 ? edge : x(i)}
-                  y={height - 6}
-                  textAnchor={atEdge && i === count - 1 ? "end" : kind === "line" && i === 0 ? "start" : "middle"}
-                >
-                  {short(labels[i])}
-                </text>
-              ))}
+            {spaced(count, inner, atEdge ? widest * 1.5 : widest).map((i) => (
+              <text
+                key={i}
+                className="tick"
+                x={atEdge && i === count - 1 ? edge : x(i)}
+                y={height - 6}
+                textAnchor={atEdge && i === count - 1 ? "end" : kind === "line" && i === 0 ? "start" : "middle"}
+              >
+                {short(labels[i])}
+              </text>
+            ))}
             {drawn}
             {shown !== null && kind === "line" && (
               <>

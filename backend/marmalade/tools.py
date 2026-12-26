@@ -621,6 +621,46 @@ def _price_history(args: Json, _setup: Setup) -> Result:
     return Result("\n".join(lines), view)
 
 
+def _return_history(args: Json, _setup: Setup) -> Result:
+    since = str(args.get("since") or "").strip()
+    try:
+        days = max(1, (today() - date.fromisoformat(since)).days) if since else None
+    except ValueError:
+        raise ToolError("Give since as YYYY-MM-DD.") from None
+    with closing(connect()) as conn:
+        found = portfolio.performance(conn, days)
+    if found is None:
+        raise ToolError("There is no record of the user's investments or their prices yet.")
+    if len(found.portfolio) < 2:
+        raise ToolError(f"Performance has only been recorded since {found.since}, too short.")
+    gap = abs(found.change - found.benchmark_change) * 100
+    lines = [
+        f"The chart is on screen. {found.portfolio[0].date} to {found.portfolio[-1].date}: the "
+        f"user {_percent(found.change)}, S&P 500 {_percent(found.benchmark_change)}, "
+        f"{gap:.1f} percentage points apart. The record starts on {found.since}. Money put in or "
+        "taken out doesn't count as a gain or a loss.",
+        "Each month's own return:",
+        "month | user | S&P 500",
+    ]
+    ends = {p.date[:7]: (p, q) for p, q in zip(found.portfolio, found.benchmark, strict=True)}
+    before = (found.portfolio[0], found.benchmark[0])
+    for month, end in ends.items():
+        if end == before:
+            continue  # only the day it starts from
+        own = [
+            _percent((100 + now.value) / (100 + then.value) - 1)
+            for now, then in zip(end, before, strict=True)
+        ]
+        lines.append(f"{month} | {' | '.join(own)}")
+        before = end
+    series = [("You", found.portfolio), ("S&P 500", found.benchmark)]
+    view = {"type": "chart", "chart": "line", "title": "Your return and the S&P 500",
+            "labels": [p.date for p in found.portfolio],
+            "series": [{"name": n, "values": [p.value for p in points]} for n, points in series],
+            "unit": "percent"}  # fmt: skip
+    return Result("\n".join(lines), view)
+
+
 def _dividends(args: Json, _setup: Setup) -> Result:
     symbols = _symbols(args)
     this_year = today().year
@@ -973,6 +1013,14 @@ MARKET = [
         _price_history,
         lambda a: f"Getting past prices of {a.get('symbols') or a.get('symbol') or ''}",
         ("symbols",),
+    ),
+    Tool(
+        "get_return_history",
+        "The user's real investment return day by day beside the S&P 500, with a chart. For how "
+        "their investments did over time or against the market.",
+        {"since": _text("First day as YYYY-MM-DD. Leave out for the whole record")},
+        _return_history,
+        lambda _: "Comparing your return with the S&P 500",
     ),
     Tool(
         "get_dividends",

@@ -1,7 +1,7 @@
 [project]
 name = "marmalade"
 version = "0.1.0"
-description = "Local-first AI chat for personal finance and investment research"
+description = "An AI chat app built for finance, from everyday budgeting to investment research"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.4",

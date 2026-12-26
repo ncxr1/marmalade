@@ -523,6 +523,34 @@ def test_performance_is_that_of_what_was_held_each_day(
     assert [p.date for p in found.portfolio] == days and found.portfolio[0].value == 0
 
 
+def test_the_assistant_can_chart_the_return(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("i", "Brokerage", 3000, holdings=HELD[:1]))
+    days = prices(monkeypatch, VTI=[100, 110, 121], SPY=[100, 101, 102])
+    monkeypatch.setattr(tools, "today", lambda: date.fromisoformat(days[-1]))
+    live = tools_setup().abilities.model_copy(update={"market_data": True})
+    history = tools.available(live)["get_return_history"]
+    with conn:
+        conn.execute("UPDATE held SET date = ?", (days[-1],))
+    with pytest.raises(tools.ToolError, match="too short"):
+        history.run({}, tools_setup())
+    with conn:
+        conn.execute("UPDATE held SET date = ?", (days[0],))
+    drawn = history.run({}, tools_setup())
+    page = portfolio.performance(conn, None)
+    assert drawn.view is not None and page is not None and "the user 21.0%" in drawn.text
+    assert "19.0 percentage points apart" in drawn.text
+    assert drawn.view["labels"] == days
+    assert [s["values"] for s in drawn.view["series"]] == [
+        [p.value for p in page.portfolio],
+        [p.value for p in page.benchmark],
+    ]
+    with pytest.raises(tools.ToolError, match="YYYY-MM-DD"):
+        history.run({"since": "January"}, tools_setup())
+    assert "get_return_history" not in tools.available(tools_setup().abilities)
+
+
 def test_risk_comes_from_the_record_once_it_is_long_enough(
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

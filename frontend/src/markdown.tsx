@@ -33,13 +33,18 @@ export function renderInline(text: string): ReactNode[] {
   });
 }
 
+interface Item {
+  text: string;
+  inside: Block[]; // what is indented under it
+}
+
 type Block =
   | { kind: "heading"; level: number; text: string }
   | { kind: "code"; text: string }
   | { kind: "table"; head: string[]; rows: string[][]; right: boolean[] }
   | { kind: "rule" }
   | { kind: "quote"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "list"; ordered: boolean; start?: number; items: Item[] }
   | { kind: "paragraph"; text: string };
 
 const HEADING = /^(#{1,4})\s+(.*)$/;
@@ -55,6 +60,21 @@ const cells = (line: string) =>
     .replace(/^\||\|$/g, "")
     .split("|")
     .map((part) => part.trim());
+
+const indent = (line: string) => line.length - line.trimStart().length;
+
+/** The lines that belong to a list item because they are indented under it. */
+function under(lines: string[], from: number, own: number): string[] {
+  let end = from;
+  for (let i = from; i < lines.length; i++) {
+    if (lines[i].trim() === "") continue;
+    if (indent(lines[i]) < own + 2 && !lines[i].startsWith("\t".repeat(own + 1))) break;
+    end = i + 1;
+  }
+  const found = lines.slice(from, end);
+  const least = Math.min(...found.filter((line) => line.trim()).map(indent));
+  return found.map((line) => line.slice(least));
+}
 
 const startsTable = (lines: string[], index: number) =>
   lines[index].includes("|") && (lines[index + 1] ?? "").includes("-") && DIVIDER.test(lines[index + 1] ?? "");
@@ -117,18 +137,20 @@ export function parseBlocks(source: string): Block[] {
     if (first) {
       const ordered = NUMBER.test(line);
       const pattern = ordered ? NUMBER : BULLET;
-      const items: string[] = [];
+      const start = ordered ? parseInt(line.trim(), 10) : 1;
+      const items: Item[] = [];
       while (index < lines.length) {
         const match = pattern.exec(lines[index]);
         if (!match) break;
-        items.push(match[1]);
-        index++;
+        const inner = under(lines, index + 1, indent(lines[index]));
+        items.push({ text: match[1], inside: parseBlocks(inner.join("\n")) });
+        index += 1 + inner.length;
         // Blank lines between items do not end the list when another item follows.
         while (index < lines.length && lines[index].trim() === "" && pattern.test(lines[index + 1] ?? "")) {
           index++;
         }
       }
-      blocks.push({ kind: "list", ordered, items });
+      blocks.push({ kind: "list", ordered, start: start === 1 ? undefined : start, items });
       continue;
     }
     const paragraph: string[] = [line];
@@ -162,7 +184,15 @@ export function closeBold(text: string): string {
 export function Markdown({ text, live = false }: { text: string; live?: boolean }) {
   return (
     <div className="markdown">
-      {parseBlocks(live ? closeBold(text) : text).map((block, index) => {
+      <Blocks blocks={parseBlocks(live ? closeBold(text) : text)} />
+    </div>
+  );
+}
+
+function Blocks({ blocks }: { blocks: Block[] }) {
+  return (
+    <>
+      {blocks.map((block, index) => {
         switch (block.kind) {
           case "heading": {
             const Tag = `h${Math.min(block.level + 1, 5)}` as "h2";
@@ -212,11 +242,14 @@ export function Markdown({ text, live = false }: { text: string; live?: boolean 
             );
           }
           case "list": {
-            const Tag = block.ordered ? "ol" : "ul";
+            const Tag = (block.ordered ? "ol" : "ul") as "ol";
             return (
-              <Tag key={index}>
+              <Tag key={index} start={block.start}>
                 {block.items.map((item, i) => (
-                  <li key={i}>{renderInline(item)}</li>
+                  <li key={i}>
+                    {renderInline(item.text)}
+                    <Blocks blocks={item.inside} />
+                  </li>
                 ))}
               </Tag>
             );
@@ -225,6 +258,6 @@ export function Markdown({ text, live = false }: { text: string; live?: boolean 
             return <p key={index}>{renderInline(block.text)}</p>;
         }
       })}
-    </div>
+    </>
   );
 }

@@ -1299,7 +1299,8 @@ pre {
   list-style: decimal;
 }
 
-.markdown li + li {
+.markdown li + li,
+.markdown li > * {
   margin-top: 4px;
 }
 
@@ -1434,14 +1435,16 @@ td.number {
   content: attr(data-label) " ";
 }
 
-.stacked td:first-child {
+.stacked td:first-child,
+.stacked td:first-child:empty + td {
   flex: 1;
   order: 0;
   min-width: 50%;
   font-size: inherit;
 }
 
-.stacked td:first-child::before {
+.stacked td:first-child::before,
+.stacked td:first-child:empty + td::before {
   content: none;
 }
 
@@ -1456,7 +1459,7 @@ td.number {
   content: "";
 }
 
-.stacked td:not(:first-child):empty {
+.stacked td:empty {
   display: none;
 }
 
@@ -2035,16 +2038,6 @@ tr:hover .select.quiet > button > .icon,
 
 .holdings td small {
   display: block;
-}
-
-.holdings td:first-child {
-  max-width: 220px;
-}
-
-.holdings td:first-child small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .holdings tr.opens {
@@ -2889,10 +2882,6 @@ td.row-action {
 
   .wide :is(.account, .date, .minor, .shares, .price, .today) {
     display: none;
-  }
-
-  .holdings td:first-child {
-    max-width: 120px;
   }
 
   .page-header > div {
