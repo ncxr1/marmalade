@@ -43,7 +43,7 @@ class Change(BaseModel):
 
 def _need_project(conn: sqlite3.Connection, project_id: str | None) -> None:
     if project_id and projects.find(conn, project_id) is None:
-        raise HTTPException(404, "No such project")
+        raise HTTPException(404, "No such space")
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:

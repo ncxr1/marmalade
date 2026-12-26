@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Projects: chats about one thing, kept together, with instructions they all follow."""
+"""Spaces, called projects in the code: chats about one thing, with instructions they follow."""
 
 import sqlite3
 import uuid
@@ -42,7 +42,7 @@ def find(conn: sqlite3.Connection, project_id: str) -> Project | None:
 def _name(typed: str) -> str:
     name = " ".join(typed.split())
     if not name:
-        raise HTTPException(422, "A project needs a name.")
+        raise HTTPException(422, "A space needs a name.")
     return name
 
 
@@ -82,7 +82,7 @@ def change_project(project_id: str, body: Change) -> Project:
             )
         found = find(conn, project_id)
     if found is None:
-        raise HTTPException(404, "No such project")
+        raise HTTPException(404, "No such space")
     return found
 
 
@@ -91,7 +91,7 @@ def delete_project(project_id: str) -> None:
     """Its files go with it. Its chats stay, outside of any project."""
     with closing(connect()) as conn, conn:
         if not conn.execute("DELETE FROM projects WHERE id = ?", (project_id,)).rowcount:
-            raise HTTPException(404, "No such project")
+            raise HTTPException(404, "No such space")
 
 
 @router.get("/{project_id}/files")
@@ -116,7 +116,7 @@ async def add_file(project_id: str, request: Request) -> files.File:
     def keep() -> files.File:
         with closing(connect()) as conn:
             if find(conn, project_id) is None:
-                raise HTTPException(404, "No such project")
+                raise HTTPException(404, "No such space")
             text = files.read(name, bytes(data))
             with conn:
                 return files.add(conn, project_id, name, len(data), text)

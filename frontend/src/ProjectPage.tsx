@@ -35,7 +35,7 @@ export function ProjectPage({
   if (!project) {
     return (
       <main className="project">
-        <p className="dim">This project isn't there anymore.</p>
+        <p className="dim">This space isn't there anymore.</p>
       </main>
     );
   }
@@ -60,7 +60,7 @@ export function ProjectPage({
             value={name}
             autoFocus
             maxLength={100}
-            aria-label="Project name"
+            aria-label="Space name"
             onChange={(event) => setName(event.target.value)}
             onBlur={rename}
             onKeyDown={(event) => {
@@ -135,7 +135,7 @@ export function ProjectPage({
                 rows={6}
                 maxLength={8000}
                 aria-label="Instructions"
-                placeholder="What every chat in this project should know or do. For example: We're looking in Montreal, up to 550,000."
+                placeholder="What every chat in this space should know or do. For example: We're looking in Montreal, up to 550,000."
                 onChange={(event) => setInstructions(event.target.value)}
                 onBlur={() => instructions !== project.instructions && save({ instructions })}
               />
@@ -145,7 +145,7 @@ export function ProjectPage({
       </Chat>
       {asking && (
         <Confirm
-          title="Delete this project?"
+          title="Delete this space?"
           text={
             chats.length
               ? "Its instructions and files go away. Your own copies of the files stay, and its chats move back to your other chats."

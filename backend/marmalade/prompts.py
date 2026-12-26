@@ -116,12 +116,12 @@ def system_prompt(
     if settings.instructions.strip():
         parts.append(f"The user's own instructions:\n{settings.instructions.strip()}")
     if project:
-        parts.append(f"This chat belongs to the user's project called {project.name}.")
+        parts.append(f"This chat belongs to the user's space called {project.name}.")
         if project.instructions.strip():
-            parts.append(f"The project's instructions:\n{project.instructions.strip()}")
+            parts.append(f"The space's instructions:\n{project.instructions.strip()}")
         if files:
             more = f" and {len(files) - LISTED} more" if len(files) > LISTED else ""
-            parts.append(f"The project's files: {', '.join(files[:LISTED])}{more}.\n{FILES}")
+            parts.append(f"The space's files: {', '.join(files[:LISTED])}{more}.\n{FILES}")
             if abilities.web:
                 parts.append(FILES_WEB)
     return "\n\n".join(parts)

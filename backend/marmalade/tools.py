@@ -1022,16 +1022,16 @@ WEB = [
 FILES = [
     Tool(
         "search_files",
-        "Find something in the files of the user's project. Gives the pieces that fit best, with "
+        "Find something in the files of the user's space. Gives the pieces that fit best, with "
         "the file and the part each is in.",
         {"words": _text("Words the piece is likely to have")},
         _search_files,
-        lambda a: f"Searching the project's files for {a.get('words') or 'this'}"[:120],
+        lambda a: f"Searching the space's files for {a.get('words') or 'this'}"[:120],
         ("words",),
     ),
     Tool(
         "read_file",
-        "Read a file of the user's project from the start, or one part of a long one.",
+        "Read a file of the user's space from the start, or one part of a long one.",
         {"file": _text("Its name, exactly as listed"), "part": PART},
         _read_file,
         lambda a: f"Reading {a.get('file') or 'a file'}"[:120],

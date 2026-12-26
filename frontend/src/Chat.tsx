@@ -154,13 +154,20 @@ export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCr
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const top = useRef(0);
   const [pinned, setPinned] = useState(true);
   const busy = thread.reply !== null;
   const empty = !id || (thread.loaded && !thread.messages.length && !busy && !thread.error);
 
   useLayoutEffect(() => {
     const box = scroller.current;
-    if (box && pinned) box.scrollTop = box.scrollHeight;
+    if (!box || !pinned) return;
+    const follow = () => {
+      box.scrollTop = box.scrollHeight;
+    };
+    follow();
+    const frame = requestAnimationFrame(follow); // tables and charts have found their size by then
+    return () => cancelAnimationFrame(frame);
   }, [thread, pinned]);
 
   // The model may have been started or stopped by an answer.
@@ -243,9 +250,12 @@ export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCr
       <div
         className="scroller"
         ref={scroller}
-        onScroll={({ currentTarget: box }) =>
-          setPinned(box.scrollHeight - box.scrollTop - box.clientHeight < 60)
-        }
+        onScroll={({ currentTarget: box }) => {
+          const near = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+          // Only scrolling up lets go of the bottom, not an answer that grew.
+          if (near || box.scrollTop < top.current) setPinned(near);
+          top.current = box.scrollTop;
+        }}
       >
         <div className="thread">
           {thread.messages.map((message) =>

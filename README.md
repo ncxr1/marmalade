@@ -16,7 +16,7 @@ An AI chat app built for finance, from everyday budgeting to investment research
 - **Follows your investments.** Holdings, gains, how concentrated you are, and your own return against the market. Prices are only fetched again when [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) says the market has been open. Click a holding for its price history and key figures. You can type in holdings your brokerage doesn't share.
 - **Answers from your data.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
 - **Searches the web.** Uses your online model's own search if it has one, then TinyFish, Exa or Tavily with your key, then Exa's free one. A Firecrawl key adds filings, earnings calls and economic data.
-- **Projects.** Chats about one thing, with shared instructions and files (PDF, Office, CSV, text). Install `poppler-utils` for better PDF tables.
+- **Spaces.** Chats about one thing, with shared instructions and files (PDF, Office, CSV, text). Install `poppler-utils` for better PDF tables.
 - **Checks its figures.** An answer that quotes amounts without looking anything up is sent back to look them up. Whatever still can't be traced is pointed out.
 
 What Marmalade promises about your data is on one page: [Privacy principles](docs/privacy.md). How the pieces fit is in [Architecture](docs/architecture.md).
@@ -72,7 +72,7 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Portfolio page: holdings, gains, performance | Built |
 | Finance mode: tools, tables, charts, figure checks | Built |
 | Web search | Built |
-| Projects, with instructions and files | Built |
+| Spaces, with instructions and files | Built |
 | Ready-made `.exe` and `.AppImage` | Planned |
 | Downloading engines and models from inside the app | Planned |
 | File import (OFX, QFX, CSV) | Planned |

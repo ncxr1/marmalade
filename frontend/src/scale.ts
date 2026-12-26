@@ -26,6 +26,11 @@ export function spaced(count: number, room: number, each: number): number[] {
   return out;
 }
 
+const TIME = /\d|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+
+/** Whether the labels are dates, months or years rather than names. */
+export const isTime = (labels: string[]) => labels.every((label) => TIME.test(label));
+
 /** At most 8 series: past that, the smallest are added together. */
 export function foldSeries(
   series: { name: string; values: number[] }[],

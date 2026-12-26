@@ -157,7 +157,7 @@ def test_a_chat_reads_and_searches_the_files_of_its_project(
     )
     steps = ask(client, project)
     told = str(seen[0].messages[0]["content"])
-    assert "The project's files: Offer.txt, Report.docx." in told
+    assert "The space's files: Offer.txt, Report.docx." in told
     assert "in a search" not in told  # the web is off
     results = [str(step["result"]) for step in steps]
     assert "You may prepay 15% a year." in results[0].split("---")[0]

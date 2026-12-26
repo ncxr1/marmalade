@@ -77,6 +77,8 @@ export function label(text: string): string {
   return text;
 }
 
+export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 export const daysSince = (iso: string, now = Date.now()) => Math.floor((now - day(iso).getTime()) / 86_400_000);
 
 export function ago(iso: string, now = Date.now()): string {

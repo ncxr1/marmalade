@@ -53,7 +53,7 @@ Unless you choose an online model, everything runs on your machine. The backend 
 
 | Path | What's there |
 | --- | --- |
-| `backend/marmalade/` | The FastAPI app: chat, projects, engine, settings, tools, web search |
+| `backend/marmalade/` | The FastAPI app: chat, spaces, engine, settings, tools, web search |
 | `backend/marmalade/money/` | SimpleFIN, accounts, spending, portfolio and market data |
 | `backend/tests/` | Python tests |
 | `frontend/src/` | The React app and its tests |

@@ -2,8 +2,9 @@
 import { useState } from "react";
 
 import type { Cell, TableView } from "./api";
-import { HIDDEN, cell, download, label, toCsv } from "./format";
+import { HIDDEN, cell, download, label, sentence, toCsv } from "./format";
 import { useHidden } from "./privacy";
+import { TableBox } from "./TableBox";
 import { IconButton, SearchBox } from "./ui";
 
 const FEW = 8;
@@ -37,6 +38,8 @@ export function DataTable({ view }: { view: TableView }) {
       view.rows.some((row) => Number(row[c]) > 0) &&
       view.rows.some((row) => Number(row[c]) < 0),
   );
+  const names = columns.map((name) => sentence(label(name.replace(/_/g, " "))));
+  const lead = units.findIndex((unit, c) => c > 0 && unit !== "text");
   const color = (value: Cell, c: number) =>
     !mixed[c] || !Number(value) || (hidden && units[c] === "money") ? "" : Number(value) > 0 ? " up" : " down";
   return (
@@ -53,11 +56,11 @@ export function DataTable({ view }: { view: TableView }) {
           onClick={() => download(view.title, toCsv(columns, rows))}
         />
       </figcaption>
-      <div className="table-scroll">
+      <TableBox>
         <table>
           <thead>
             <tr>
-              {columns.map((name, index) => (
+              {names.map((name, index) => (
                 <th
                   key={index}
                   className={units[index] === "text" ? "" : "number"}
@@ -73,7 +76,7 @@ export function DataTable({ view }: { view: TableView }) {
                       )
                     }
                   >
-                    {label(name.replace(/_/g, " "))}
+                    {name}
                     {sort?.column === index && <span aria-hidden="true">{sort.down ? " ↓" : " ↑"}</span>}
                   </button>
                 </th>
@@ -84,7 +87,11 @@ export function DataTable({ view }: { view: TableView }) {
             {shown.map((row, r) => (
               <tr key={r}>
                 {row.map((value, c) => (
-                  <td key={c} className={units[c] === "text" ? "" : `number${color(value, c)}`}>
+                  <td
+                    key={c}
+                    data-label={names[c]}
+                    className={units[c] === "text" ? "" : `number${color(value, c)}${c === lead ? " lead" : ""}`}
+                  >
                     {hidden && units[c] === "money" && value !== null
                       ? HIDDEN
                       : typeof value === "string"
@@ -96,7 +103,7 @@ export function DataTable({ view }: { view: TableView }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableBox>
       {rows.length > FEW && (
         <button type="button" className="text-button" onClick={() => setAll(!all)}>
           {all ? "Show less" : `Show all ${rows.length}`}

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 
 import type { Slice, Unit } from "./api";
 import { axis, cell, label as nice, percent, shortDate } from "./format";
 import { Icon } from "./icons";
 import { useHidden } from "./privacy";
-import { foldSeries, spaced, ticks } from "./scale";
+import { foldSeries, isTime, spaced, ticks } from "./scale";
 
 export interface Series {
   name: string;
@@ -34,10 +34,13 @@ const color = (index: number) => `var(--series-${(index % 8) + 1})`;
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  useEffect(() => {
-    if (!ref.current) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(ref.current);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const measure = () => setWidth(box.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
     return () => observer.disconnect();
   }, []);
   return [ref, width] as const;
@@ -49,6 +52,49 @@ function barPath(x: number, y: number, width: number, height: number, down: bool
   return down
     ? `M${x},${y}h${width}v${height - r}q0,${r} ${-r},${r}h${-(width - 2 * r)}q${-r},0 ${-r},${-r}z`
     : `M${x},${y + height}v${-(height - r)}q0,${-r} ${r},${-r}h${width - 2 * r}q${r},0 ${r},${r}v${height - r}z`;
+}
+
+/** Bars lying down, so that long names have room. */
+function NameBars({ kind, labels, series, low, high, show, title }: Pick<Props, "kind" | "labels" | "series" | "title"> & {
+  low: number;
+  high: number;
+  show: (value: number) => string;
+}) {
+  const share = (value: number) => `${((100 * value) / (high - low || 1)).toFixed(2)}%`;
+  return (
+    <ul className="name-bars" aria-label={title}>
+      {labels.map((name, i) => {
+        const parts = series.map((s, n) => ({ name: s.name, n, value: s.values[i] ?? 0 }));
+        return (
+          <li key={i}>
+            <span>{nice(name)}</span>
+            {(kind === "stacked" ? [parts] : parts.map((part) => [part])).map((line, l) => {
+              let [up, down] = [0, 0];
+              return (
+                <div key={l}>
+                  <i>
+                    {line.map(({ name: part, n, value }) => {
+                      const from = value < 0 ? (down += value) : (up += value) - value;
+                      return (
+                        value !== 0 && (
+                          <b
+                            key={n}
+                            data-tip={series.length > 1 ? `${part} ${show(value)}` : undefined}
+                            style={{ left: share(from - low), width: share(Math.abs(value)), background: color(n) }}
+                          />
+                        )
+                      );
+                    })}
+                  </i>
+                  <em>{show(up + down)}</em>
+                </div>
+              );
+            })}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function Chart({ kind, labels, series: given, unit, currency, height = 220, title, partial, always }: Props) {
@@ -90,6 +136,11 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
     return name.length > 14 ? `${name.slice(0, 13)}…` : name;
   };
   const widest = Math.max(...labels.map((l) => short(l).length), 1) * 6.6 + 14;
+  // The last label is moved left when its middle is too close to the edge, so its neighbour needs more room.
+  const edge = kind === "line" ? width - RIGHT : width;
+  const atEdge = kind === "line" || x(count - 1) + (widest - 14) / 2 > edge;
+  // Dates can skip a few and still be read. Names can't.
+  const lying = width > 0 && kind !== "line" && !isTime(labels) && spaced(count, inner, widest).length < count;
 
   function onMove(event: PointerEvent<SVGSVGElement>) {
     const position = event.clientX - event.currentTarget.getBoundingClientRect().left - LEFT;
@@ -156,8 +207,9 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
           ))}
         </ul>
       )}
-      <div className="chart-box" ref={box} style={{ height }}>
-        {width > 0 && count > 0 && (
+      <div className="chart-box" ref={box} style={lying ? undefined : { height }}>
+        {lying && <NameBars {...{ kind, labels, series, show, title }} low={Math.min(0, low)} high={Math.max(0, high)} />}
+        {width > 0 && count > 0 && !lying && (
           <svg
             width={width}
             height={height}
@@ -181,19 +233,18 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
               </g>
             ))}
             {spaced(count, inner, widest)
-              // The last date of a line sits left of its point, so its neighbour needs more room.
-              .filter((i) => kind !== "line" || i === count - 1 || x(i) < width - RIGHT - widest * 1.5)
+              .filter((i) => i === count - 1 || !atEdge || x(i) + widest / 2 < edge - widest)
               .map((i) => (
-              <text
-                key={i}
-                className="tick"
-                x={Math.min(x(i), width - RIGHT)}
-                y={height - 6}
-                textAnchor={kind === "line" && i === count - 1 ? "end" : kind === "line" && i === 0 ? "start" : "middle"}
-              >
-                {short(labels[i])}
-              </text>
-            ))}
+                <text
+                  key={i}
+                  className="tick"
+                  x={atEdge && i === count - 1 ? edge : x(i)}
+                  y={height - 6}
+                  textAnchor={atEdge && i === count - 1 ? "end" : kind === "line" && i === 0 ? "start" : "middle"}
+                >
+                  {short(labels[i])}
+                </text>
+              ))}
             {drawn}
             {shown !== null && kind === "line" && (
               <>
@@ -205,7 +256,7 @@ export function Chart({ kind, labels, series: given, unit, currency, height = 22
             )}
           </svg>
         )}
-        {shown !== null && (
+        {shown !== null && !lying && (
           <div
             className="tooltip"
             style={x(shown) > width / 2 ? { right: width - x(shown) + 12 } : { left: x(shown) + 12 }}

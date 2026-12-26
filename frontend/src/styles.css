@@ -1387,8 +1387,77 @@ td.number {
   white-space: nowrap;
 }
 
-.table-scroll {
+.table-box {
   overflow-x: auto;
+}
+
+/* A table without room for its columns: the name and its amount on one line, the rest under them. */
+.stacked :is(table, thead, tbody) {
+  display: block;
+}
+
+.stacked tr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.stacked thead tr {
+  padding-top: 2px;
+}
+
+.stacked thead tr::before {
+  color: var(--dim);
+  content: "Sort by";
+  font-size: 12px;
+}
+
+.stacked thead:not(:has(button)) {
+  display: none;
+}
+
+.stacked :is(th, td) {
+  border: 0;
+  padding: 0;
+}
+
+.stacked td {
+  order: 2;
+  font-size: 13px;
+  white-space: normal;
+}
+
+.stacked td::before {
+  color: var(--dim);
+  content: attr(data-label) " ";
+}
+
+.stacked td:first-child {
+  flex: 1;
+  order: 0;
+  min-width: 50%;
+  font-size: inherit;
+}
+
+.stacked td:first-child::before {
+  content: none;
+}
+
+.stacked td.lead {
+  order: 0;
+  font-size: inherit;
+}
+
+.stacked tbody tr::before {
+  flex-basis: 100%;
+  order: 1;
+  content: "";
+}
+
+.stacked td:not(:first-child):empty {
+  display: none;
 }
 
 .data-table,
@@ -1456,6 +1525,53 @@ figcaption .text-button {
   fill: var(--dim);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.name-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) 1fr;
+  gap: 0 12px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.name-bars span {
+  grid-row: 1 / span 8;
+  overflow-wrap: anywhere;
+}
+
+.name-bars div {
+  display: flex;
+  grid-column: 2;
+  align-items: center;
+  gap: 12px;
+}
+
+.name-bars i {
+  position: relative;
+  flex: 1;
+  height: 12px;
+}
+
+.name-bars b {
+  position: absolute;
+  top: 0;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+
+.name-bars b + b {
+  border-left: 2px solid var(--bg);
+}
+
+.name-bars em {
+  min-width: 78px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .legend {
@@ -2468,7 +2584,7 @@ td.row-action {
 }
 
 .dropping::after {
-  content: "Drop files to add them to this project";
+  content: "Drop files to add them to this space";
   position: fixed;
   z-index: 40;
   inset: 12px;

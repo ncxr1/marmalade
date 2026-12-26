@@ -106,7 +106,7 @@ function ChatRow({
             {projects.length > 0 && (
               <button type="button" className="menu-item" onClick={() => setMoving(true)}>
                 <Icon name="folder" size={16} />
-                <span>Move to project</span>
+                <span>Move to space</span>
               </button>
             )}
             <button
@@ -150,7 +150,7 @@ function MoveList({
   );
   return (
     <>
-      {choice("", "Not in a project")}
+      {choice("", "Not in a space")}
       {projects.map((project) => choice(project.id, project.name))}
     </>
   );
@@ -160,8 +160,8 @@ function NewProject({ onCreate, onClose }: { onCreate: (name: string) => Promise
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   return (
-    <Dialog title="New project" className="confirm" onClose={onClose}>
-      <h2>New project</h2>
+    <Dialog title="New space" className="confirm" onClose={onClose}>
+      <h2>New space</h2>
       <p>Keeps chats about one thing together, with instructions they all follow.</p>
       <form
         onSubmit={(event) => {
@@ -307,7 +307,7 @@ export function Sidebar({
       <div className="history">
         {!wanted && (
           <section className="projects">
-            <h2>Projects</h2>
+            <h2>Spaces</h2>
             {projects.map((project) => {
               const inside = conversations.filter((chat) => chat.project_id === project.id);
               return (
@@ -319,7 +319,7 @@ export function Sidebar({
             })}
             <button type="button" className="row" onClick={() => setAdding(true)}>
               <Icon name="plus" />
-              <span>New project</span>
+              <span>New space</span>
             </button>
           </section>
         )}

@@ -123,7 +123,7 @@ export function ProjectFiles({ project }: { project: string }) {
         </ul>
       ) : (
         <p className="dim">
-          Drop files here for this project's chats to read. PDF, Word, Excel, PowerPoint, CSV and text files work.
+          Drop files here for this space's chats to read. PDF, Word, Excel, PowerPoint, CSV and text files work.
         </p>
       )}
       {problems.map((problem, index) => (

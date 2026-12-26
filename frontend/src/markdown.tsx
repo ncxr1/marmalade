@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { ReactNode } from "react";
 
+import { TableBox } from "./TableBox";
+
 // A small markdown renderer for chat replies: headings, bold, italics, inline code,
 // code blocks, quotes, tables, links, and bullet or numbered lists. It builds React elements, never HTML
 // strings, and links only open web pages.
@@ -176,9 +178,10 @@ export function Markdown({ text, live = false }: { text: string; live?: boolean 
             return <hr key={index} />;
           case "quote":
             return <blockquote key={index}>{renderInline(block.text)}</blockquote>;
-          case "table":
+          case "table": {
+            const lead = block.right.findIndex((right, i) => right && i > 0);
             return (
-              <div key={index} className="table-scroll">
+              <TableBox key={index}>
                 <table>
                   <thead>
                     <tr>
@@ -193,7 +196,11 @@ export function Markdown({ text, live = false }: { text: string; live?: boolean 
                     {block.rows.map((row, r) => (
                       <tr key={r}>
                         {row.map((cell, i) => (
-                          <td key={i} className={block.right[i] ? "number" : undefined}>
+                          <td
+                            key={i}
+                            data-label={block.head[i]?.replace(/[*`]/g, "")}
+                            className={block.right[i] ? `number${i === lead ? " lead" : ""}` : undefined}
+                          >
                             {renderInline(cell)}
                           </td>
                         ))}
@@ -201,8 +208,9 @@ export function Markdown({ text, live = false }: { text: string; live?: boolean 
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableBox>
             );
+          }
           case "list": {
             const Tag = block.ordered ? "ol" : "ul";
             return (

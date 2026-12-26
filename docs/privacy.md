@@ -29,7 +29,7 @@ Encrypting the database with a key in your keyring protects your data if someone
 
 ## Where things are
 
-The database is `~/.local/share/marmalade/marmalade.db`. It holds your chats, accounts and transactions, and the text of the files you add to projects, and it is encrypted. A database from an older version is encrypted the first time a newer Marmalade opens it.
+The database is `~/.local/share/marmalade/marmalade.db`. It holds your chats, accounts and transactions, and the text of the files you add to spaces, and it is encrypted. A database from an older version is encrypted the first time a newer Marmalade opens it.
 
 The database key, your SimpleFIN access key and the keys for an online model, web search and Firecrawl are in the system keyring. A key is only sent to the address it was saved for. If the database key is lost, the database can't be opened, by you or by us. Settings such as the theme and the chosen model, along with any instructions you write for the assistant, are in a plain file next to it, readable only by your user.
 

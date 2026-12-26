@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { foldSeries, spaced, ticks } from "./scale";
+import { foldSeries, isTime, spaced, ticks } from "./scale";
 
 describe("ticks", () => {
   it("covers the values with round numbers", () => {
@@ -19,6 +19,13 @@ describe("spaced", () => {
   it("names the newest point and leaves room between labels", () => {
     expect(spaced(12, 600, 40)).toHaveLength(12);
     expect(spaced(13, 200, 50)).toEqual([0, 4, 8, 12]);
+  });
+});
+
+describe("isTime", () => {
+  it("tells dates from names", () => {
+    expect(isTime(["2026-01", "2026-02"]) && isTime(["Jan", "Feb"]) && isTime(["Q1 2025", "Q2 2025"])).toBe(true);
+    expect(isTime(["Housing", "Dining"]) || isTime(["VTI", "401k"])).toBe(false);
   });
 });
 
