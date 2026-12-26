@@ -161,9 +161,8 @@ def test_a_question_is_looked_up_then_answered(
     assert reply["reasoning"] == "Let me check."
     assert reply["steps"][0]["ok"] and reply["steps"][0]["view"]["type"] == "chart"
     assert [m["role"] for m in seen[1].messages] == ["system", "user", "assistant", "tool"]
-    assert {t["function"]["name"] for t in seen[0].tools} == set(tools.available(ABLE)) | (
-        {"run_python"} if sandbox.available() else set()
-    )
+    own: set[str] = {"run_python"} if sandbox.available() else set()
+    assert {t["function"]["name"] for t in seen[0].tools} == set(tools.available(ABLE)) | own
 
 
 def test_a_follow_up_still_has_the_earlier_results(

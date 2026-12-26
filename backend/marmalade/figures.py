@@ -24,6 +24,7 @@ DATES = re.compile(
     r"(?:, \d{4})?\b"
 )
 CHANCE = 0.25  # the most accidental matches expected near a figure for a match to mean much
+LINKS = re.compile(r"https?://[^\s)]+")
 CODE = re.compile(r"```.*?```|`[^`]*`", re.DOTALL)
 LIST_MARKS = re.compile(r"^\s*(?:\d+[.)]|#+)\s", re.MULTILINE)
 
@@ -70,7 +71,7 @@ def _matters(figure: Figure) -> bool:
 
 
 def _prose(answer: str) -> str:
-    return LIST_MARKS.sub(" ", DATES.sub(" ", CODE.sub(" ", answer)))
+    return LIST_MARKS.sub(" ", DATES.sub(" ", LINKS.sub(" ", CODE.sub(" ", answer))))
 
 
 def _known(sources: list[str], said: list[Said]) -> list[float]:

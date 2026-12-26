@@ -5,7 +5,7 @@ import { getPayees, saveBill } from "./api";
 import type { MoneyOverview, Payee, Recurring, TransactionFilter } from "./api";
 import { MISSING, amountFrom, isoDay, longDate } from "./format";
 import { useMoney } from "./privacy";
-import { Dialog, IconButton, Select } from "./ui";
+import { DatePicker, Dialog, IconButton, Select } from "./ui";
 
 const OFTEN: readonly (readonly [string, string])[] = [
   ["weekly", "Weekly"],
@@ -18,15 +18,6 @@ const OFTEN: readonly (readonly [string, string])[] = [
 function often(cadence: string): string {
   if (cadence === "once") return "Once so far";
   return OFTEN.find(([one]) => one === cadence)?.[1] ?? "Varies";
-}
-
-/** The next year of days, to pick a due date from. */
-function comingDays(): [string, string][] {
-  const today = new Date();
-  return Array.from({ length: 366 }, (_, ahead) => {
-    const iso = isoDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead));
-    return [iso, longDate(iso)];
-  });
 }
 
 function BillDialog({
@@ -126,10 +117,11 @@ function BillDialog({
         </label>
         <label>
           Next due
-          <Select
+          <DatePicker
             label="Next due"
             value={due}
-            options={[["", typed ? "Not set" : fromPayments], ...comingDays()]}
+            empty={typed ? "Not set" : fromPayments}
+            min={isoDay(new Date())}
             onChange={setDue}
           />
         </label>
@@ -201,6 +193,11 @@ export function Bills({
                     r.merchant
                   )}
                   {r.was !== null && <em className="tag">Was {money(r.was)}</em>}
+                  {r.quiet && r.last && (
+                    <em className="tag" data-tip="Looks stopped, so it isn't in the total. Save it with the pencil to count it.">
+                      Last paid {longDate(r.last)}
+                    </em>
+                  )}
                 </td>
                 <td className="minor">{r.category || MISSING}</td>
                 <td className="minor">{often(r.cadence)}</td>

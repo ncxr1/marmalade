@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The keys for engines that ask for one, such as online services.
+"""The keys for engines, search and data services that ask for one.
 
 Each is kept with the address it was given for and is never sent to another one, so changing the
 address doesn't hand a key to somebody else, and changing it back finds the key again.
@@ -40,10 +40,16 @@ def _all() -> dict[str, str]:
     return {keys["for"]: keys["key"]} if set(keys) == {"for", "key"} else keys
 
 
-def save(url: str, key: str) -> None:
+def tidy(key: str) -> str:
+    """A key as it was meant to be pasted."""
     key = key.strip().removeprefix("Bearer ").strip()
     if not key or len(key) > 500 or any(not "!" <= letter <= "~" for letter in key):
         raise KeyProblem("That doesn't look like a key. Copy it again and paste all of it.")
+    return key
+
+
+def save(url: str, key: str) -> None:
+    key = tidy(key)
     if not _safe(url):
         raise KeyProblem("The address has to start with https before a key can be sent to it.")
     secrets_store.put(NAME, json.dumps({**_all(), _place(url): key}))

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the assistant can look up and work out in Finance mode.
+"""What the assistant can look up and work out: on the web in any chat, and in Finance mode also in
+the user's own accounts and on the market.
 
 Every tool answers with text for the model and, where it helps, a table or chart for the screen.
 Charts are always drawn from the looked-up rows, never from numbers the model typed.
@@ -13,14 +14,14 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
+from typing import Any, cast
 
 import sqlcipher3  # pyright: ignore[reportMissingTypeStubs]
 
-from marmalade import sandbox
+from marmalade import files, library, sandbox, websearch
 from marmalade.calc import CalcError, calculate
 from marmalade.db import DatabaseError, connect
-from marmalade.money import insights, market, portfolio
+from marmalade.money import calendar, insights, market, portfolio
 from marmalade.money.accounts import list_accounts, today
 from marmalade.money.categories import CATEGORIES
 from marmalade.money.insights import NOT_SPENDING_SQL, cents, money
@@ -49,6 +50,13 @@ class Setup:
 
     abilities: Abilities
     rows: int = 40  # how many rows of a table the model gets to read
+    room: int = 8000  # how many characters of a result it gets to read
+    web: list[websearch.Service] = field(default_factory=list[websearch.Service])
+    # The only addresses it may open: what the user wrote and what a search or page showed. One it
+    # makes up itself could carry something about the user to somebody else's website.
+    seen: set[str] = field(default_factory=set[str])
+    library: str | None = field(default=None, repr=False)  # the key to the finance library
+    project: str | None = None  # whose files it may read
 
 
 @dataclass(frozen=True)
@@ -295,12 +303,22 @@ def _spending(args: Json, _setup: Setup) -> Result:
         if match is None:
             raise ToolError(f"No such category. There are: {', '.join(CATEGORIES)}.")
         category = match
+    wanted = str(args.get("month") or "").strip()
+    last_day = None
+    if wanted:
+        try:
+            first = date.fromisoformat(f"{wanted}-01")
+        except ValueError:
+            raise ToolError("Give the month as YYYY-MM.") from None
+        last_day, count = min(insights.month_end(first), today()), 1
     with closing(connect()) as conn:
         _need_accounts(conn)
-        found = insights.months(conn, count)
+        found = insights.months(conn, count, last_day)
         currency = insights.totals(conn).currency
+    if wanted:
+        found = [m for m in found if m.month == wanted]
     if not found:
-        raise ToolError("There are no transactions yet.")
+        raise ToolError(f"There are no transactions {f'for {wanted}' if wanted else 'yet'}.")
     names = [_month_name(m.month) for m in found]
     notes = [" (incomplete)" if m.partial else "" for m in found]
     whole = [m for m in found if not m.partial]
@@ -321,9 +339,9 @@ def _spending(args: Json, _setup: Setup) -> Result:
         series = [{"name": category, "values": values}]
         chart = "bar"
     else:
-        lines = ["Month | income | spending | biggest categories"]
+        lines = ["Month | income | spending | spending by category"]
         for name, note, m in zip(names, notes, found, strict=True):
-            top = ", ".join(f"{c.category} {money(c.amount, currency)}" for c in m.categories[:6])
+            top = ", ".join(f"{c.category} {money(c.amount, currency)}" for c in m.categories)
             lines.append(
                 f"{name}{note} | {money(m.income, currency)} | {money(m.spending, currency)} | "
                 f"{top}"
@@ -332,10 +350,15 @@ def _spending(args: Json, _setup: Setup) -> Result:
         for m in found:
             for c in m.categories:
                 totals[c.category] = totals.get(c.category, 0) + c.amount
-        lines.append(
-            f"All {len(found)} months: income {money(sum(m.income for m in found), currency)}, "
-            f"spending {money(sum(m.spending for m in found), currency)}"
-        )
+        ranked = sorted(totals, key=lambda c: -totals[c])
+        # A sum over several months is easily taken for one of them, so it says what it is.
+        if len(found) > 1:
+            each = ", ".join(f"{c} {money(totals[c], currency)}" for c in ranked)
+            lines.append(
+                f"{len(found)} months added together, {names[0]} to {names[-1]} (not any one "
+                f"month): income {money(sum(m.income for m in found), currency)}, spending "
+                f"{money(sum(m.spending for m in found), currency)}; {each}"
+            )
         if len(whole) > 1:
             income = sum(m.income for m in whole) / len(whole)
             spending = sum(m.spending for m in whole) / len(whole)
@@ -344,8 +367,6 @@ def _spending(args: Json, _setup: Setup) -> Result:
                 f"spending {money(spending, currency)}, "
                 f"left over {money(income - spending, currency)}"
             )
-        ranked = sorted(totals, key=lambda c: -totals[c])
-        lines += [f"Total {c}: {money(totals[c], currency)}" for c in ranked]
         kept, rest = ranked[:6], ranked[6:]
         by_month = [{c.category: c.amount for c in m.categories} for m in found]
         series = [{"name": c, "values": [b.get(c, 0) for b in by_month]} for c in kept]
@@ -358,7 +379,8 @@ def _spending(args: Json, _setup: Setup) -> Result:
     if len(found) == 1 and not category:
         series = [{"name": "Spent", "values": [c.amount for c in found[0].categories]}]
         names, chart = [c.category for c in found[0].categories], "bar"
-    title = f"{category or 'Spending'} by {'category' if names and len(found) == 1 else 'month'}"
+    by_category = len(found) == 1 and not category
+    title = f"{category or 'Spending'} by {'category' if by_category else 'month'}"
     view = {"type": "chart", "chart": chart, "title": title, "labels": names, "series": series,
             "unit": "money"}  # fmt: skip
     return Result("\n".join(lines), view)
@@ -371,14 +393,22 @@ def _recurring(_args: Json, _setup: Setup) -> Result:
         currency = insights.totals(conn).currency
     if not found:
         return Result("No regular bills or subscriptions found in the saved transactions.")
+
+    def often(r: insights.Recurring) -> str:
+        if r.quiet:
+            return f"looks stopped, last paid {r.last}, not in the total"
+        return "once so far" if r.cadence == "once" else r.cadence
+
     rows: list[list[Any]] = [
-        [r.merchant, r.category, "once so far" if r.cadence == "once" else r.cadence, r.amount,
-         r.monthly, r.next or ""]
-        for r in found
-    ]  # fmt: skip
+        [r.merchant, r.category, often(r), r.amount, r.monthly, r.next or ""] for r in found
+    ]
     columns = ["Merchant", "Category", "How often", "Amount", "Per month", "Next expected"]
     text = _table_text(columns, rows, 60)
     text += f"\nTotal per month: {money(sum(r.monthly for r in found), currency)}"
+    text += (
+        "\nAmount is what the user's Recurring page shows. Per month is that amount, converted "
+        "for how often it is paid."
+    )
     for r in found:
         if r.was is not None:
             text += f"\n{r.merchant} went up from {money(r.was, currency)}"
@@ -543,7 +573,7 @@ def _quote(args: Json, _setup: Setup) -> Result:
         rows.append([q.symbol, q.name, q.price, change * 100 if change is not None else None])
         lines.append(
             f"{q.symbol} {q.name}: {money(q.price, q.currency)}, today {_percent(change)}, "
-            f"{q.kind}{', ' + q.sector if q.sector else ''} (Yahoo Finance, {_when(q.fetched_at)})"
+            f"{q.kind}{', ' + q.sector if q.sector else ''} ({q.source}, {_when(q.fetched_at)})"
         )
     if missing:
         lines.append(f"Not found: {', '.join(missing)}")
@@ -591,6 +621,35 @@ def _price_history(args: Json, _setup: Setup) -> Result:
     return Result("\n".join(lines), view)
 
 
+def _dividends(args: Json, _setup: Setup) -> Result:
+    symbols = _symbols(args)
+    this_year = today().year
+    years = list(range(this_year - _number(args, "years", 5, 1, 20), this_year + 1))
+    lines = [f"Dividends per share, by calendar year. {this_year} is only up to today."]
+    rows: list[list[Any]] = []
+    for symbol in symbols:
+        try:
+            paid = market.dividends(symbol)
+        except market.MarketError as error:
+            raise ToolError(str(error)) from error
+        if not paid:
+            lines.append(f"{symbol}: no dividends on record")
+            continue
+        totals: list[float | None] = []
+        parts: list[str] = []
+        for year in years:
+            amounts = [v for day, v in paid if day.startswith(f"{year}-")]
+            totals.append(round(sum(amounts), 4) if amounts else None)
+            times = f"{len(amounts)} payment{'s' * (len(amounts) != 1)}"
+            parts.append(f"{year}: {sum(amounts):.4f} ({times})")
+        day, last = paid[-1]
+        lines.append(f"{symbol}: {'; '.join(parts)}. Last paid {last:.4f} on {day}")
+        rows.append([symbol, *totals])
+    view = _table("Dividends per share", ["Symbol", *map(str, years)], rows,
+                  ["text", *["money"] * len(years)])  # fmt: skip
+    return Result("\n".join(lines), view if rows else None)
+
+
 def _financials(args: Json, _setup: Setup) -> Result:
     symbol = _symbols(args)[0]
     try:
@@ -611,8 +670,194 @@ def _financials(args: Json, _setup: Setup) -> Result:
     return Result("\n".join(lines), view)
 
 
+def _details(args: Json, _setup: Setup) -> Result:
+    symbols = _symbols(args)[:5]
+    texts: list[str] = []
+    rows: list[list[Any]] = []
+    missing: list[str] = []
+    for symbol in symbols:
+        try:
+            d = market.details(symbol)
+        except market.MarketError:
+            missing.append(symbol)
+            continue
+        facts = [(f.name, market.fact_text(f, d.currency)) for f in d.facts]
+        head = f"{d.symbol} {d.name}: {d.kind}{', ' + d.industry if d.industry else ''}"
+        lines = [f"{head} ({d.source}, {_when(d.fetched_at)})"]
+        lines += [f"{name}: {shown}" for name, shown in facts]
+        texts.append("\n".join([*lines, d.about[:600]]).strip())
+        rows += [[d.symbol, name, shown] for name, shown in facts]
+    if not texts:
+        raise ToolError(f"Nothing found for {', '.join(missing)}. Check the ticker symbol.")
+    if missing:
+        texts.append(f"Not found: {', '.join(missing)}")
+    view = _table("Details", ["Symbol", "", "Value"], rows, ["text", "text", "text"])
+    return Result("\n\n".join(texts), view)
+
+
+def _events(args: Json, _setup: Setup) -> Result:
+    country = str(args.get("currency") or "").strip().upper()
+    try:
+        found = calendar.this_week()
+    except calendar.CalendarError as error:
+        raise ToolError(str(error)) from error
+    shown = [e for e in found if e.impact != "Low" and (not country or e.currency == country)]
+    if not shown:
+        raise ToolError(
+            f"Nothing important this week for {country or 'any country'}. There are events for: "
+            f"{', '.join(sorted({e.currency for e in found}))}."
+        )
+    columns = ["When", "Currency", "Event", "Importance", "Forecast", "Previous"]
+    rows: list[list[Any]] = [
+        [_when(e.at), e.currency, e.title, e.impact, e.forecast, e.previous] for e in shown
+    ]
+    text = f"This week's economic events (Forex Factory), in the user's time. Now: {_when_now()}\n"
+    text += _table_text(columns, rows, 80)
+    return Result(text, _table("This week's events", columns, rows, ["text"] * len(columns)))
+
+
+def _when_now() -> str:
+    return f"{datetime.now():%Y-%m-%d %H:%M}"
+
+
+# --- The web ---
+
+
+def _links(found: list[websearch.Found], by: str) -> Json:
+    items = [{"title": f.title or f.url, "url": f.url, "date": f.date} for f in found]
+    return {"type": "links", "items": items, "by": by}
+
+
+def _part_size(setup: Setup) -> int:
+    return max(1000, int(setup.room * 0.9))
+
+
+def _part(text: str, args: Json, setup: Setup) -> tuple[str, str]:
+    """As much of a long text as the model has room for, and where it is in the whole."""
+    size = _part_size(setup)
+    count = max(1, -(-len(text) // size))
+    part = _number(args, "part", 1, 1, count)
+    where = f"part {part} of {count}" if count > 1 else ""
+    return text[(part - 1) * size : part * size], where
+
+
+def _search_web(args: Json, setup: Setup) -> Result:
+    query = str(args.get("query") or "").strip()
+    try:
+        found, service = websearch.search(setup.web, query)
+    except websearch.SearchProblem as problem:
+        raise ToolError(str(problem)) from problem
+    each = max(300, setup.room // len(found) - 200)
+    lines = [f"Web results for {query}, through {service.name}:"]
+    for number, f in enumerate(found, 1):
+        lines += [f"{number}. {f.title}{f' ({f.date})' if f.date else ''}", f.url]
+        lines += [f.text.strip()[:each], ""]
+    setup.seen |= websearch.links("\n".join(lines))
+    return Result("\n".join(lines).strip(), _links(found, service.name))
+
+
+def _read_page(args: Json, setup: Setup) -> Result:
+    url = str(args.get("url") or "").strip().strip("<>")
+    if url not in setup.seen:
+        raise ToolError(
+            "Only addresses from a search, from a page you read or from the user can be opened, "
+            "written exactly as they were given. Use search_web to find the page."
+        )
+    try:
+        page, by = websearch.read(setup.web, url)
+    except websearch.SearchProblem as problem:
+        raise ToolError(str(problem)) from problem
+    text, where = _part(page.text, args, setup)
+    setup.seen |= websearch.links(text)
+    head = f"{page.title or url}{f', {where}' if where else ''}\n{url}\n\n"
+    return Result(head + text, _links([websearch.Found(page.title, url)], by))
+
+
+# --- The files of a project ---
+
+
+def _read_file(args: Json, setup: Setup) -> Result:
+    name = str(args.get("file") or "")
+    with closing(connect()) as conn:
+        text = files.text_of(conn, setup.project or "", name)
+        there = [file.name for file in files.listed(conn, setup.project or "")]
+    if text is None:
+        raise ToolError(f"There is no file called {name}. There are: {', '.join(there)}")
+    shown, where = _part(text, args, setup)
+    setup.seen |= websearch.links(shown)
+    return Result(f"{name}{f', {where}' if where else ''}\n\n{shown}")
+
+
+def _search_files(args: Json, setup: Setup) -> Result:
+    words = str(args.get("words") or "")
+    with closing(connect()) as conn:
+        found = files.search(conn, setup.project or "", words)
+    if not found:
+        raise ToolError("None of the files have those words. Try others, or use read_file.")
+    pieces: list[str] = []
+    left = setup.room
+    for passage in found:
+        part = passage.start // _part_size(setup) + 1
+        piece = f"{passage.file}, part {part}:\n{passage.text.strip()}"
+        left -= len(piece)
+        if pieces and left < 0:
+            break
+        pieces.append(piece)
+    text = "\n\n---\n\n".join(pieces)
+    setup.seen |= websearch.links(text)
+    return Result(text)
+
+
+# --- The finance library ---
+
+
+def _find_data(args: Json, setup: Setup) -> Result:
+    try:
+        offers = library.find(setup.library or "", str(args.get("need") or ""))
+    except websearch.SearchProblem as problem:
+        raise ToolError(str(problem)) from problem
+    if not offers:
+        raise ToolError("Nothing in the library fits that. Say it another way.")
+    each = max(400, setup.room // len(offers) - 50)
+    lines: list[str] = []
+    rows: list[list[Any]] = []
+    for offer in offers:
+        name = f"{offer['provider']}/{offer['capability']}"
+        about = str(offer.get("description") or "")
+        needs = compact(offer.get("options") or [])
+        lines.append(f"{name} ({library.price(offer)}): {about[:300]}\noptions: {needs}"[:each])
+        rows.append([str(offer.get("name") or name), offer["provider"], library.price(offer)])
+    lines.append("Use the cheapest one that answers the question.")
+    view = _table("Sources found", ["Source", "From", "Price"], rows, ["text"] * 3)
+    return Result("\n\n".join(lines), view)
+
+
+def _get_data(args: Json, setup: Setup) -> Result:
+    provider, _, capability = str(args.get("source") or "").strip().strip("/").partition("/")
+    options: Any = args.get("options") or {}
+    if isinstance(options, str):
+        try:
+            options = json.loads(options)
+        except ValueError as error:
+            raise ToolError("options must be an object.") from error
+    if not capability or not isinstance(options, dict):
+        raise ToolError("Give source as provider/capability, and options as an object.")
+    try:
+        text, cost = library.fetch(setup.library or "", provider, capability, cast(Json, options))
+    except websearch.SearchProblem as problem:
+        raise ToolError(str(problem)) from problem
+    shown, where = _part(text, args, setup)
+    setup.seen |= websearch.links(shown)
+    paid = f"{cost:g} Firecrawl credits" if cost else "no credits"
+    head = f"{provider}/{capability}{f', {where}' if where else ''} (used {paid})\n"
+    return Result(head + shown, {"type": "calc", "text": f"{provider}/{capability}, used {paid}"})
+
+
 def _text(value: str) -> Json:
     return {"type": "string", "description": value}
+
+
+PART = {"type": "integer", "description": "Which part of a long result to read, 1 if not said"}
 
 
 OWN = [
@@ -625,8 +870,10 @@ OWN = [
     ),
     Tool(
         "get_spending",
-        "Income and spending by month and category, with a chart. Transfers are left out.",
+        "Income and spending by month and category, with a chart. Transfers are left out. For "
+        "one particular month, such as last month, give month rather than months.",
         {
+            "month": _text("Only this month, as YYYY-MM"),
             "months": {"type": "integer", "description": "How many months back, this one included"},
             "category": _text("Only this category, for example Dining"),
         },
@@ -700,6 +947,23 @@ MARKET = [
         ("symbols",),
     ),
     Tool(
+        "get_details",
+        "Facts about a stock, fund or coin: size, P/E, dividend yield, yearly fee, 52-week range, "
+        "returns, next earnings date and what it does.",
+        {"symbols": _text("Ticker symbols, for example AAPL, VTI")},
+        _details,
+        lambda a: f"Looking up {a.get('symbols') or a.get('symbol') or ''}",
+        ("symbols",),
+    ),
+    Tool(
+        "get_economic_events",
+        "This week's economic events with forecasts, such as rate decisions, inflation and jobs "
+        "reports.",
+        {"currency": _text("Only events for this currency, for example USD or CAD")},
+        _events,
+        lambda _: "Checking this week's economic events",
+    ),
+    Tool(
         "get_price_history",
         "Past prices with a chart. With several symbols it compares their growth.",
         {
@@ -708,6 +972,18 @@ MARKET = [
         },
         _price_history,
         lambda a: f"Getting past prices of {a.get('symbols') or a.get('symbol') or ''}",
+        ("symbols",),
+    ),
+    Tool(
+        "get_dividends",
+        "Dividends one share of each stock or fund has paid, added up by year. For dividend "
+        "history, income and yield questions.",
+        {
+            "symbols": _text("Ticker symbols, for example AAPL, VTI"),
+            "years": {"type": "integer", "description": "Whole years to go back, 5 if not said"},
+        },
+        _dividends,
+        lambda a: f"Getting dividends paid by {a.get('symbols') or a.get('symbol') or ''}",
         ("symbols",),
     ),
     Tool(
@@ -723,14 +999,85 @@ MARKET = [
     ),
 ]
 
+WEB = [
+    Tool(
+        "search_web",
+        "Search the web, for news, current facts and anything you aren't sure of. Gives titles, "
+        "addresses and what each page says about it.",
+        {"query": _text("What to search for. Never put anything about the user in it")},
+        _search_web,
+        lambda a: f"Searching the web for {a.get('query') or ''}"[:120],
+        ("query",),
+    ),
+    Tool(
+        "read_page",
+        "Read a web page from a search result, or one the user gave, when the search result "
+        "doesn't say enough.",
+        {"url": _text("The address, exactly as it was given"), "part": PART},
+        _read_page,
+        lambda a: f"Reading {websearch.site(str(a.get('url') or 'a page'))}",
+        ("url",),
+    ),
+]
+FILES = [
+    Tool(
+        "search_files",
+        "Find something in the files of the user's project. Gives the pieces that fit best, with "
+        "the file and the part each is in.",
+        {"words": _text("Words the piece is likely to have")},
+        _search_files,
+        lambda a: f"Searching the project's files for {a.get('words') or 'this'}"[:120],
+        ("words",),
+    ),
+    Tool(
+        "read_file",
+        "Read a file of the user's project from the start, or one part of a long one.",
+        {"file": _text("Its name, exactly as listed"), "part": PART},
+        _read_file,
+        lambda a: f"Reading {a.get('file') or 'a file'}"[:120],
+        ("file",),
+    ),
+]
+LIBRARY = [
+    Tool(
+        "find_finance_data",
+        "Find a source for company filings, earnings call transcripts, insider trades, interest "
+        "rates, inflation and other economic figures. Lists sources with their options and price. "
+        "Free. Use it before get_finance_data.",
+        {"need": _text("What you need, for example the risk factors in a company's latest 10-K")},
+        _find_data,
+        lambda a: f"Finding a source for {a.get('need') or 'this'}"[:120],
+        ("need",),
+    ),
+    Tool(
+        "get_finance_data",
+        "Get data from a source that find_finance_data listed. Each use is paid from the user's "
+        "monthly credits. Another part of the same result is free.",
+        {
+            "source": _text("As listed, for example provider/capability"),
+            "options": {"type": "object", "description": "What the source needs, as listed"},
+            "part": PART,
+        },
+        _get_data,
+        lambda a: f"Getting data from {str(a.get('source') or 'a source').split('/')[0]}",
+        ("source",),
+    ),
+]
 
-def available(abilities: Abilities) -> dict[str, Tool]:
-    """The tools the current settings allow."""
-    tools = [*OWN]
-    if abilities.code_tool:
+
+def available(abilities: Abilities, finance: bool = True, files: bool = False) -> dict[str, Tool]:
+    """The tools the current settings allow in a chat. `files` is whether its project has any."""
+    tools = [*OWN] if finance else []
+    if finance and abilities.code_tool:
         tools.append(PYTHON)
-    if abilities.market_data:
+    if finance and abilities.market_data:
         tools += MARKET
+    if finance and abilities.library:
+        tools += LIBRARY
+    if files:
+        tools += FILES
+    if abilities.web:
+        tools += WEB
     return {tool.name: tool for tool in tools}
 
 

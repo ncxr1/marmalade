@@ -1,14 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import chat, engine, hardware, settings
+from marmalade import chat, engine, hardware, library, settings, websearch
 from marmalade.main import app
-from marmalade.money import hours, market
+from marmalade.money import backup, calendar, hours, market
 from marmalade.wire import Delta, EngineError, Request
+
+
+class Offline:
+    """Stands in for the network library. A test puts in what it wants answered."""
+
+    HTTPError = httpx2.HTTPError
+    Response = httpx2.Response
+
+    def __init__(self, answer: Callable[..., Any]) -> None:
+        self.request = self.get = self.post = answer
+
 
 Script = Callable[[list[list[Delta]]], list[Request]]
 
@@ -27,6 +41,17 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def offline() -> None:
         raise AssertionError("A test tried to reach the market")
 
+    def closed(*_: Any, **__: Any) -> None:
+        raise httpx2.ConnectError("A test tried to reach the internet")
+
+    for module in (websearch, library, backup, calendar):
+        monkeypatch.setattr(module, "httpx2", Offline(closed))
+    monkeypatch.setattr(websearch, "_offers", {})
+    monkeypatch.setattr(websearch, "_pages", OrderedDict())
+    monkeypatch.setattr(library, "_offers", {})
+    monkeypatch.setattr(library, "_answers", OrderedDict())
+    monkeypatch.setattr(calendar, "_kept", None)
+    monkeypatch.setattr(market, "_details", {})
     monkeypatch.setattr(engine, "_manners", {})
     monkeypatch.setattr(engine, "_lengths", {})
     monkeypatch.setattr(hardware, "memory", memory)

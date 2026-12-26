@@ -146,6 +146,28 @@ MIGRATIONS = [
         PRIMARY KEY (date, account_id, symbol, kind)
     );
     """,
+    """
+    CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    ALTER TABLE conversations ADD COLUMN project_id TEXT
+        REFERENCES projects(id) ON DELETE SET NULL;
+    ALTER TABLE quotes ADD COLUMN source TEXT NOT NULL DEFAULT 'Yahoo Finance';
+    """,
+    """
+    CREATE TABLE files (
+        id INTEGER PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        UNIQUE (project_id, name)
+    );
+    """,
 ]
 
 _opening = threading.Lock()

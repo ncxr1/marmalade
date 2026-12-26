@@ -188,6 +188,8 @@ class Abilities(BaseModel):
     code_tool: bool
     auto_sync: bool
     context: int
+    web: bool = False  # the web can be searched
+    library: bool = False  # filings, transcripts and economic figures, with the user's own key
 
 
 def abilities(settings: Settings, situation: Situation) -> Abilities:

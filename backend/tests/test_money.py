@@ -2,21 +2,45 @@
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from statistics import stdev
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from marmalade import settings, tools
 from marmalade.db import connect
-from marmalade.money import accounts, hours, insights, market, portfolio
+from marmalade.money import (
+    accounts,
+    backup,
+    calendar,
+    hours,
+    insights,
+    market,
+    portfolio,
+)
 from marmalade.money.categories import categorize, merchant_of
 from marmalade.money.simplefin import RemoteAccount, RemoteHolding, RemoteTransaction
+from marmalade.plan import Abilities
+from tests.conftest import Offline
 
 DAY = date(2026, 6, 20)
+
+
+def tools_setup() -> tools.Setup:
+    return tools.Setup(
+        Abilities(
+            thinking=False,
+            tools=True,
+            market_data=False,
+            code_tool=False,
+            auto_sync=False,
+            context=16384,
+        )
+    )
 
 
 @pytest.fixture
@@ -125,7 +149,7 @@ def test_cash_history_works_back_from_the_balance(conn: sqlite3.Connection) -> N
 def test_recurring_bills_are_found(conn: sqlite3.Connection) -> None:
     items = [(f"2026-0{m}-05", -15.49 if m < 6 else -17.99, "NETFLIX.COM") for m in range(1, 7)]
     items += [(f"2026-0{m}-0{m}", -20.0 * m, "KROGER") for m in range(1, 7)]
-    items += [(f"2026-0{m}-11", -9.0, "OLD GYM") for m in range(1, 4)]  # stopped in March
+    items += [(f"2026-0{m}-11", -9.0, "OLD DOJO") for m in range(1, 4)]  # stopped in March
     fill(conn, account("a", "Checking", 100, items))
     found = insights.recurring(conn, DAY)
     assert [(r.merchant, r.cadence, r.amount, r.was) for r in found] == [
@@ -182,9 +206,126 @@ def test_utilities_and_subscriptions_are_bills_before_they_repeat(
     assert {m: (r.cadence, r.amount, r.monthly) for m, r in found.items()} == {
         "City Electric": ("monthly", 60, 60),
         "Netflix": ("once", 12, 0),
-        "Spotify": ("varies", 5, 6),
+        "Spotify": ("varies", 5, 5),
     }
     assert found["City Electric"].next == "2026-07-02" and found["Netflix"].next is None
+
+
+def test_every_utility_and_subscription_is_listed_however_it_is_paid(
+    conn: sqlite3.Connection,
+) -> None:
+    items = [(f"2026-0{m}-03", -70.0, "VERIZON WIRELESS AUTOPAY") for m in range(4, 7)]
+    items += [(f"2026-0{m}-04", -50.0, "SPRINGFIELD WATER AUTO PAY") for m in range(4, 7)]
+    items += [(f"2026-0{m}-05", -11.0, "SPOTIFY AUTOPAY") for m in range(1, 4)]  # quiet since
+    # Filed by hand, one payment only, with newer ones from the same name left as they were.
+    items += [("2026-05-07", -30.0, "ZORP 101"), ("2026-06-07", -99.0, "ZORP 102")]
+    fill(conn, account("a", "Checking", 100, items))
+    older = min(insights.transactions(conn, "zorp").items, key=lambda t: t.date)
+    accounts.set_category(conn, older.id, "Subscriptions", every=False)
+    found = {r.merchant: r for r in insights.recurring(conn, DAY)}
+    assert {m: (r.amount, r.monthly, r.quiet) for m, r in found.items()} == {
+        "Verizon Wireless Autopay": (70, 70, False),
+        "Springfield Water Auto Pay": (50, 50, False),
+        "Spotify Autopay": (11, 0, True),
+        "Zorp": (30, 0, False),
+    }
+    assert found["Spotify Autopay"].next is None
+    insights.set_bill(conn, insights.BillChange(merchant="Spotify Autopay"))  # it is still paid
+    kept = {r.merchant: r for r in insights.recurring(conn, DAY)}["Spotify Autopay"]
+    assert (kept.monthly, kept.quiet) == (11, False)
+
+
+@pytest.mark.parametrize(
+    ("description", "amount", "kind", "category"),
+    [
+        ("UBER *EATS", -20, "credit", "Dining"),
+        ("UBER   *EATS PENDING", -20, "credit", "Dining"),
+        ("UBER* EATS HELP.UBER.COM", -20, "credit", "Dining"),
+        ("UBER *TRIP", -20, "credit", "Transport"),
+        ("UBER *ONE", -10, "credit", "Subscriptions"),
+        ("XFINITY AUTOPAY", -80, "cash", "Utilities"),
+        ("GEICO AUTO PAY", -80, "cash", "Insurance"),
+        ("CHASE CREDIT CRD AUTOPAY", -80, "cash", "Transfers"),
+        ("TARGET CARD AUTOPAY", -80, "cash", "Transfers"),
+        ("SYNCHRONY BANK AUTOPAY", -80, "cash", "Transfers"),
+        ("AUTOPAY RECEIVED", 80, "credit", "Transfers"),
+    ],
+)
+def test_how_payments_are_sorted(description: str, amount: int, kind: str, category: str) -> None:
+    assert categorize(description, amount, kind) == category
+
+
+def test_dividends_are_added_up_by_year(monkeypatch: pytest.MonkeyPatch) -> None:
+    paid = [("2024-03-01", 0.5), ("2025-03-01", 0.25), ("2025-09-01", 0.35), ("2026-03-01", 0.4)]
+    monkeypatch.setattr(tools, "today", lambda: DAY)
+    monkeypatch.setattr(market, "dividends", lambda s: paid if s == "ZZZ" else [])
+    setup = tools_setup()
+    found = tools.MARKET[[t.name for t in tools.MARKET].index("get_dividends")].run(
+        {"symbols": "ZZZ, QQQQ", "years": 2}, setup
+    )
+    assert "2024: 0.5000 (1 payment); 2025: 0.6000 (2 payments); 2026: 0.4000" in found.text
+    assert "QQQQ: no dividends on record" in found.text and found.view
+    assert found.view["rows"] == [["ZZZ", 0.5, 0.6, 0.4]]
+
+
+def test_a_wallet_prefix_is_not_the_name_of_the_shop(conn: sqlite3.Connection) -> None:
+    assert merchant_of("AplPay 86 STILLWELL BROOKLYN NY") == "86 Stillwell Brooklyn Ny"
+    assert merchant_of("APPLE PAY SQ *BLUE BOTTLE 0412 OAKLAND CA") == "Blue Bottle"
+    fill(conn, account("a", "Checking", 100, [("2026-06-01", -9.0, "AplPay 86 STILLWELL NY")]))
+    with conn:  # as an earlier version left it
+        conn.execute("UPDATE transactions SET merchant = 'AplPay'")
+    accounts.sort_again(conn)
+    assert insights.transactions(conn).items[0].merchant == "86 Stillwell Ny"
+
+
+def test_saved_payments_are_sorted_again_but_not_the_ones_filed_by_hand(
+    conn: sqlite3.Connection,
+) -> None:
+    items = [("2026-06-01", -20.0, "UBER *EATS"), ("2026-06-02", -80.0, "XFINITY AUTOPAY")]
+    items += [("2026-06-03", -5.0, "UBER *EATS MARKET")]
+    fill(conn, account("a", "Checking", 100, items))
+    hand = insights.transactions(conn, "market").items[0]
+    accounts.set_category(conn, hand.id, "Groceries", every=False)
+    with conn:  # as an earlier version left them
+        conn.execute("UPDATE transactions SET category = 'Transport' WHERE category_chosen = 0")
+    assert accounts.sort_again(conn) == 2
+    assert {t.description: t.category for t in insights.transactions(conn).items} == {
+        "UBER *EATS": "Dining",
+        "XFINITY AUTOPAY": "Utilities",
+        "UBER *EATS MARKET": "Groceries",
+    }
+    assert accounts.sort_again(conn) == 0
+
+
+def test_an_amount_the_user_sets_is_what_a_month_costs(conn: sqlite3.Connection) -> None:
+    items = [("2026-05-01", -150.0, "ZORP LOAN"), ("2026-05-13", -50.0, "ZORP LOAN")]
+    items += [("2026-06-10", -77.0, "ZORP LOAN"), ("2026-06-11", -35.0, "CRICKET WIRELESS")]
+    fill(conn, account("a", "Checking", 100, items))
+    insights.set_bill(conn, insights.BillChange(merchant="Zorp Loan", amount=120))
+    found = {r.merchant: (r.cadence, r.amount, r.monthly) for r in insights.recurring(conn, DAY)}
+    assert found == {"Zorp Loan": ("varies", 120, 120), "Cricket Wireless": ("once", 35, 0)}
+    insights.set_bill(conn, insights.BillChange(merchant="Cricket Wireless", amount=35))
+    assert {r.monthly for r in insights.recurring(conn, DAY)} == {120, 35}
+
+
+def test_one_month_can_be_asked_for_with_everything_in_it(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shops = ["CITY ELECTRIC", "NETFLIX.COM", "CHIPOTLE", "SHELL", "TARGET", "CVS PHARMACY"]
+    items = [("2026-05-03", -100.0 - n, shop) for n, shop in enumerate(shops)]
+    items += [("2026-05-04", -7.0, "KROGER"), ("2026-06-02", -3.0, "KROGER")]
+    fill(conn, account("a", "Checking", 100, items))
+    monkeypatch.setattr(insights, "today", lambda: DAY)
+    monkeypatch.setattr(tools, "today", lambda: DAY)
+    spending = tools.available(tools_setup().abilities)["get_spending"]
+    may = spending.run({"month": "2026-05"}, tools_setup()).text
+    # The seventh biggest category is still there, and nothing from another month.
+    assert "Groceries $7.00" in may and "Jun" not in may and "added together" not in may
+    both = spending.run({"months": 2}, tools_setup()).text
+    assert "Groceries $7.00" in both and "Groceries $3.00" in both
+    assert "2 months added together, May 2026 to Jun 2026 (not any one month)" in both
+    with pytest.raises(tools.ToolError, match="YYYY-MM"):
+        spending.run({"month": "November"}, tools_setup())
 
 
 def test_bills_can_be_added_changed_and_taken_off(client: TestClient) -> None:
@@ -523,3 +664,136 @@ def test_market_data_off_means_no_lookups(client: TestClient) -> None:
 )
 def test_yahoo_symbols(given: str, yahoo: str) -> None:
     assert market.yahoo_symbol(given) == yahoo
+
+
+# --- When Yahoo has no answer ---
+
+SCREENER = {
+    "description": "Coca-Cola Company", "close": 100.0, "change": 25.0, "type": "stock",
+    "typespecs": ["common"], "sector": "Consumer", "industry": "Beverages", "currency": "USD",
+    "market_cap_basic": 4e11, "price_earnings_ttm": 27.5, "dividends_yield_current": 2.2,
+    "beta_1_year": 0.4, "price_52_week_high": 110.0, "price_52_week_low": 70.0,
+}  # fmt: skip
+
+
+def elsewhere(method: str, url: str, **more: Any) -> httpx2.Response:
+    def answer(value: Any) -> httpx2.Response:
+        return httpx2.Response(200, json=value, request=httpx2.Request(method, url))
+
+    if "tradingview" in url:
+        assert "NYSE:KO" in more["json"]["symbols"]["tickers"]
+        row = {"s": "NYSE:KO", "d": [SCREENER[name] for name in more["json"]["columns"]]}
+        return answer({"data": [row]})
+    if url.endswith("/search"):
+        coins = [
+            {"id": "fake-bitcoin", "symbol": "BTC", "market_cap_rank": None},
+            {"id": "bitcoin", "symbol": "BTC", "market_cap_rank": 1},
+        ]
+        return answer({"coins": coins})
+    if url.endswith("/coins/markets"):
+        return answer([{"name": "Bitcoin", "current_price": 50000, "price_change_24h": -1000}])
+    assert url.endswith("/coins/bitcoin/market_chart")
+    midnight = datetime.now(UTC).timestamp() // 86400 * 86400
+    days = [(midnight - 86400) * 1000, midnight * 1000]
+    return answer({"prices": [[days[0], 48000.0], [days[1], 50000.0]]})
+
+
+@pytest.fixture
+def backups(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(market, "_fetch_quote", lambda _: None)
+    monkeypatch.setattr(market, "_download", lambda *_: {})
+    monkeypatch.setattr(backup, "httpx2", Offline(elsewhere))
+
+
+def test_prices_come_from_elsewhere_when_yahoo_has_none(
+    conn: sqlite3.Connection, backups: None
+) -> None:
+    found = market.quotes(conn, ["KO", "BTC-USD", "RY.TO"])
+    assert {s: (q.price, q.previous_close, q.source) for s, q in found.items()} == {
+        "KO": (100, 80, "TradingView"),
+        "BTC-USD": (50000, 51000, "CoinGecko"),
+    }
+    assert market.saved_quotes(conn)["KO"].source == "TradingView"
+
+
+def test_what_yahoo_knew_before_is_kept(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, backups: None
+) -> None:
+    monkeypatch.setattr(market, "_fetch_quote", {"KO": quote("KO", 90, 89)}.get)
+    before = market.quotes(conn, ["KO"])["KO"]
+    monkeypatch.setattr(market, "_fetch_quote", lambda _: None)
+    after = market.quotes(conn, ["KO"], fresh=True)["KO"]
+    assert (after.price, after.source) == (100, "TradingView")
+    assert (after.name, after.sector, after.zone) == (before.name, before.sector, before.zone)
+
+
+def test_nobody_else_is_asked_while_yahoo_answers(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(market, "_fetch_quote", {"KO": quote("KO", 90, 89)}.get)
+    assert market.quotes(conn, ["KO"])["KO"].source == "Yahoo Finance"
+
+
+def test_past_prices_of_a_coin(conn: sqlite3.Connection, backups: None) -> None:
+    assert market.history(conn, ["BTC-USD"], 1827) == {}  # further back than it goes
+    found = market.history(conn, ["BTC-USD"], 92)["BTC-USD"]
+    assert [price for _, price in found] == [48000, 50000]
+    assert market.history(conn, ["KO"], 92) == {}
+
+
+class Ticker:
+    def __init__(self, info: dict[str, Any]) -> None:
+        self.info = info
+
+
+def test_details_of_a_holding(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, backups: None
+) -> None:
+    assert client.get("/api/portfolio/details", params={"symbol": "KO"}).status_code == 409
+    settings.change({"market_data": True})
+    infos: dict[str, Any] = {
+        "VTI": {"quoteType": "ETF", "longName": "Total Market", "netExpenseRatio": 0.03,
+                "yield": 0.011, "totalAssets": 5e11, "fiftyTwoWeekLow": 200},
+        "OLD": {"quoteType": "EQUITY", "trailingPE": float("nan"), "marketCap": 1e9,
+                "earningsTimestampStart": 1000000000, "dividendYield": 2.5},
+    }  # fmt: skip
+
+    class Library:
+        def Ticker(self, symbol: str) -> Ticker:  # noqa: N802
+            return Ticker(infos.get(symbol, {}))
+
+    monkeypatch.setattr(market, "_library", Library)
+
+    def facts(symbol: str) -> dict[str, Any]:
+        found = client.get("/api/portfolio/details", params={"symbol": symbol}).json()
+        return {"source": found["source"], **{f["name"]: f["value"] for f in found["facts"]}}
+
+    assert facts("VTI") == {
+        "source": "Yahoo Finance", "Yearly fee": 0.03, "Yield": pytest.approx(1.1),
+        "Fund size": 5e11, "52-week low": 200,
+    }  # fmt: skip
+    # What isn't known is left out, and so is an earnings date that has passed.
+    assert facts("OLD") == {"source": "Yahoo Finance", "Market value": 1e9, "Dividend yield": 2.5}
+    assert facts("KO")["source"] == "TradingView" and facts("KO")["Beta"] == 0.4
+    assert client.get("/api/portfolio/details", params={"symbol": "RY.TO"}).status_code == 404
+    shown = tools.available(tools_setup().abilities.model_copy(update={"market_data": True}))
+    text = shown["get_details"].run({"symbols": "VTI, RY.TO"}, tools_setup()).text
+    assert "Yearly fee: 0.03%" in text and "$500.00 billion" in text and "Not found: RY.TO" in text
+
+
+def test_this_weeks_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = [
+        {"title": "CPI m/m", "country": "CAD", "date": "2026-06-22T08:30:00-04:00",
+         "impact": "High", "forecast": "0.3%", "previous": "0.1%"},
+        {"title": "Small talk", "country": "USD", "date": "2026-06-22T09:00:00-04:00",
+         "impact": "Low", "forecast": "", "previous": ""},
+    ]  # fmt: skip
+    able = tools_setup().abilities.model_copy(update={"market_data": True})
+    events = tools.available(able)["get_economic_events"]
+    with pytest.raises(tools.ToolError, match="didn't answer"):
+        events.run({}, tools_setup())
+    monkeypatch.setattr(calendar, "_fetch", lambda: listed)
+    text = events.run({"currency": "cad"}, tools_setup()).text
+    assert "CPI m/m" in text and "0.3%" in text and "Small talk" not in text
+    with pytest.raises(tools.ToolError, match="CAD, USD"):
+        events.run({"currency": "EUR"}, tools_setup())

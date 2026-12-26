@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { sortRows } from "./DataTable";
-import { ago, amountFrom, axis, cell, change, isoDay, label, money, percent, toCsv, tokens } from "./format";
+import { ago, amountFrom, axis, cell, change, fact, fileSize, isoDay, label, money, percent, siteOf, toCsv, tokens } from "./format";
 
 describe("amounts", () => {
   it("writes money with its sign and never a negative zero", () => {
@@ -73,4 +73,25 @@ describe("tables", () => {
     expect(sortRows(rows, 1, false).map((r) => r[0])).toEqual(["c", "a", "b"]);
     expect(sortRows(rows, 1, true).map((r) => r[0])).toEqual(["a", "c", "b"]);
   });
+});
+
+describe("facts about a holding", () => {
+  it("writes each kind of figure the way people read it", () => {
+    expect(fact(312400000000, "money")).toBe("$312.4B");
+    expect(fact(24.518, "number")).toBe("24.52");
+    expect(fact(2.9, "percent")).toBe("2.90%");
+    expect(fact(0.0123, "price")).toBe("$0.0123");
+    expect(fact(68.5, "price", "CAD")).toBe("CA$68.50");
+    expect(fact("2027-02-11", "date")).toBe("Feb 11, 2027");
+    expect(fact("Vanguard", "text")).toBe("Vanguard");
+  });
+});
+
+it("names the site a link goes to", () => {
+  expect(siteOf("https://www.bankofcanada.ca/rates/")).toBe("bankofcanada.ca");
+  expect(siteOf("not a link")).toBe("not a link");
+});
+
+it("writes how large a file is", () => {
+  expect([512, 48_200, 3_460_000].map(fileSize)).toEqual(["512 bytes", "48 KB", "3.5 MB"]);
 });

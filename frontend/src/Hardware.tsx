@@ -61,7 +61,7 @@ function Meter({
         <h3>{title}</h3>
         <p data-tip={exact}>{text}</p>
       </div>
-      <div className="meter" role="meter" aria-label={title} aria-valuemin={0} aria-valuemax={total} aria-valuenow={used}>
+      <div className="usage" role="meter" aria-label={title} aria-valuemin={0} aria-valuemax={total} aria-valuenow={used}>
         {own > 0 && <i className="engine" style={width(own)} />}
         <i style={width(used - own)} />
       </div>
@@ -93,8 +93,9 @@ function Note({ title, text, warning }: { title: string; text: string; warning?:
   );
 }
 
-const inUse = (used: number, total: number) => `${gigabytes(used)} of ${gigabytes(total)} in use`;
-const inMib = (used: number, total: number) => `${used} MiB of ${total} MiB`;
+type Amount = { used: number; free: number; total: number };
+const inUse = (a: Amount) => `${gigabytes(a.used)} of ${gigabytes(a.total)} in use, ${gigabytes(a.free)} free`;
+const inMib = (a: Amount) => `${a.used} MiB of ${a.total} MiB in use, ${a.free} MiB free`;
 
 export function Hardware({ all }: { all: Everything }) {
   const { reading, problem } = useReading();
@@ -109,8 +110,8 @@ export function Hardware({ all }: { all: Everything }) {
       {ram && (
         <Meter
           title="Memory"
-          text={inUse(ram.used, ram.total)}
-          exact={inMib(ram.used, ram.total)}
+          text={inUse(ram)}
+          exact={inMib(ram)}
           used={ram.used}
           total={ram.total}
           engine={engine_ram}
@@ -120,8 +121,8 @@ export function Hardware({ all }: { all: Everything }) {
         <div key={n}>
           <Meter
             title="Graphics memory"
-            text={`${inUse(card.used, card.total)} on the ${card.name}`}
-            exact={inMib(card.used, card.total)}
+            text={`${inUse(card)}, on the ${card.name}`}
+            exact={inMib(card)}
             used={card.used}
             total={card.total}
             engine={card.engine}

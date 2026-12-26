@@ -29,7 +29,8 @@ export type StepView =
   | TableView
   | ChartView
   | { type: "calc"; text: string }
-  | { type: "code"; code: string; output: string };
+  | { type: "code"; code: string; output: string }
+  | { type: "links"; items: { title: string; url: string; date: string }[]; by: string };
 
 export interface Step {
   id: string;
@@ -52,8 +53,16 @@ export interface Conversation {
   title: string;
   mode: Mode;
   place: Place;
+  project_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  instructions: string;
+  created_at: string;
 }
 
 export interface Message {
@@ -116,14 +125,39 @@ const query = (values: Record<string, string | number | undefined>) => {
 
 export const listConversations = (search = "") =>
   request<Conversation[]>(`/api/conversations${query({ search })}`);
-export const createConversation = (mode: Mode, place: Place) =>
-  request<Conversation>("/api/conversations", "POST", { mode, place });
+export const createConversation = (mode: Mode, place: Place, project_id: string | null = null) =>
+  request<Conversation>("/api/conversations", "POST", { mode, place, project_id });
 export const getConversation = (id: string) =>
   request<ConversationDetail>(`/api/conversations/${id}`);
-export const changeConversation = (id: string, change: { title?: string; mode?: Mode }) =>
+/** An empty project_id takes the chat out of its project. */
+export const changeConversation = (id: string, change: { title?: string; mode?: Mode; project_id?: string }) =>
   request<Conversation>(`/api/conversations/${id}`, "PATCH", change);
 export const deleteConversation = (id: string) =>
   request<void>(`/api/conversations/${id}`, "DELETE");
+
+export const listProjects = () => request<Project[]>("/api/projects");
+export const createProject = (name: string) => request<Project>("/api/projects", "POST", { name });
+export const changeProject = (id: string, change: { name?: string; instructions?: string }) =>
+  request<Project>(`/api/projects/${id}`, "PATCH", change);
+export const deleteProject = (id: string) => request<void>(`/api/projects/${id}`, "DELETE");
+
+export interface ProjectFile {
+  id: number;
+  name: string;
+  size: number; // bytes
+  added_at: string;
+}
+export const listFiles = (project: string) => request<ProjectFile[]>(`/api/projects/${project}/files`);
+export async function addFile(project: string, file: File): Promise<ProjectFile> {
+  const response = await call(`/api/projects/${project}/files`, {
+    method: "POST",
+    headers: { "X-File-Name": encodeURIComponent(file.name) },
+    body: file,
+  });
+  return (await response.json()) as ProjectFile;
+}
+export const removeFile = (project: string, id: number) =>
+  request<void>(`/api/projects/${project}/files/${id}`, "DELETE");
 
 export type ReplyEvent =
   | { event: "status"; data: { text: string } }
@@ -182,11 +216,16 @@ export interface Settings {
   context: number;
   start_on_open: boolean;
   stop_when_idle: number;
+  web_search: boolean;
+  search_service: SearchService;
   market_data: boolean;
   auto_sync: boolean;
   code_tool: boolean;
   tool_rounds: number;
 }
+
+export type SearchService = "auto" | "own" | "tinyfish" | "exa" | "tavily" | "free";
+export type KeyedService = "tinyfish" | "exa" | "tavily" | "firecrawl";
 
 export interface Note {
   setting: keyof Settings;
@@ -226,6 +265,8 @@ export interface Everything {
     code_tool: boolean;
     auto_sync: boolean;
     context: number;
+    web: boolean;
+    library: boolean;
   };
   notes: Note[];
   engine: Engine;
@@ -248,6 +289,8 @@ export interface Everything {
   data_dir: string;
   models_dir: string;
   key_place: "keyring" | "file";
+  searches: { id: SearchService; name: string }[]; // in the order they are tried
+  keys: Record<KeyedService, boolean>;
 }
 
 export const getSettings = () => request<Everything>("/api/settings");
@@ -257,8 +300,8 @@ export const getEngine = () => request<Engine>("/api/engine");
 export const startEngine = () => request<unknown>("/api/engine/start", "POST", {});
 export const stopEngine = () => request<unknown>("/api/engine/stop", "POST");
 export interface HardwareReading {
-  ram: { used: number; total: number } | null; // MiB, as are the others
-  cards: { name: string; load: number | null; used: number; total: number; engine: number }[];
+  ram: { used: number; free: number; total: number } | null; // MiB, as are the others
+  cards: { name: string; load: number | null; used: number; free: number; total: number; engine: number }[];
   running: boolean;
   engine_ram: number;
   away: string | null;
@@ -267,6 +310,9 @@ export const getHardware = () => request<HardwareReading>("/api/hardware");
 export const openModelsFolder = () => request<unknown>("/api/engine/models/open", "POST");
 export const saveEngineKey = (key: string) => request<Everything>("/api/engine/key", "PUT", { key });
 export const removeEngineKey = () => request<Everything>("/api/engine/key", "DELETE");
+export const saveServiceKey = (service: KeyedService, key: string) =>
+  request<Everything>(`/api/keys/${service}`, "PUT", { key });
+export const removeServiceKey = (service: KeyedService) => request<Everything>(`/api/keys/${service}`, "DELETE");
 
 // --- Money ---
 
@@ -318,6 +364,7 @@ export interface Recurring {
   next: string | null;
   was: number | null;
   choice: { cadence: string | null; amount: number | null; due: string | null };
+  quiet: boolean;
 }
 
 export interface Payee {
@@ -498,6 +545,23 @@ export const getPortfolio = (refresh = false) =>
   request<PortfolioPageData>(`/api/portfolio${refresh ? "?refresh=true" : ""}`);
 export const getPortfolioPerformance = (period: Period) =>
   request<PortfolioPerformance | null>(`/api/portfolio/performance?period=${period}`);
+export type FactUnit = "price" | "money" | "percent" | "number" | "date" | "text";
+export interface Details {
+  symbol: string;
+  name: string;
+  kind: string;
+  currency: string;
+  sector: string;
+  industry: string;
+  about: string;
+  facts: { name: string; value: number | string; unit: FactUnit }[];
+  source: string;
+  fetched_at: string;
+}
+export const getDetails = (symbol: string, kind: string) =>
+  request<Details>(`/api/portfolio/details${query({ symbol, kind })}`);
+export const getPrices = (symbol: string, kind: string, period: Exclude<Period, "all">) =>
+  request<Point[]>(`/api/portfolio/prices${query({ symbol, kind, period })}`);
 export const addHolding = (holding: {
   symbol: string;
   shares: number;

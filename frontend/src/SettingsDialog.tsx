@@ -5,12 +5,14 @@ import type { ReactNode } from "react";
 import {
   disconnectBank,
   removeEngineKey,
+  removeServiceKey,
   saveEngineKey,
+  saveServiceKey,
   startEngine,
   stopEngine,
   openModelsFolder,
 } from "./api";
-import type { Connection, Everything, Settings } from "./api";
+import type { Connection, Everything, KeyedService, Settings } from "./api";
 import { ago, gigabytes, tokens } from "./format";
 import { Hardware } from "./Hardware";
 import { Icon } from "./icons";
@@ -25,6 +27,7 @@ const SECTIONS: readonly (readonly [Section, string, IconName])[] = [
   ["chat", "Chat", "chat"],
   ["model", "Model", "model"],
   ["hardware", "Hardware", "hardware"],
+  ["sources", "Web and markets", "globe"],
   ["finance", "Finance", "portfolio"],
   ["data", "Your data", "data"],
 ];
@@ -227,42 +230,63 @@ function EngineRow({ all }: { all: Everything }) {
   );
 }
 
-function KeyRow({ all }: { all: Everything }) {
+function KeyRow({
+  all,
+  title = "Key",
+  has = all.engine_key,
+  about,
+  save = saveEngineKey,
+  remove = removeEngineKey,
+}: {
+  all: Everything;
+  title?: string;
+  has?: boolean;
+  about?: ReactNode; // what the key is for, in place of the words for a model's key
+  save?: (key: string) => Promise<unknown>;
+  remove?: () => Promise<unknown>;
+}) {
   const { refresh } = useSettings();
   const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const act = (job: Promise<unknown>) =>
+  const act = (job: Promise<unknown>) => {
+    setBusy(true);
     void job
       .then(() => {
         setKey("");
         setProblem(null);
       })
       .catch((error: Error) => setProblem(error.message))
-      .finally(refresh);
+      .finally(() => {
+        setBusy(false);
+        void refresh();
+      });
+  };
   const kept = all.key_place === "keyring" ? "your system's keyring" : "a private file in the data folder";
   return (
     <Row
-      title="Key"
-      stacked={!all.engine_key}
+      title={title}
+      stacked={!has}
       text={
         <>
-          {all.engine_key
-            ? `Saved in ${kept}. It is only ever sent to this address.`
-            : `Online services give you one. It is kept in ${kept} and only sent to this address.`}
+          {about ??
+            (has
+              ? `Saved in ${kept}. It is only ever sent to this address.`
+              : `Online services give you one. It is kept in ${kept} and only sent to this address.`)}
           {problem && <span className="problem">{problem}</span>}
         </>
       }
     >
-      {all.engine_key ? (
-        <button type="button" className="button" onClick={() => act(removeEngineKey())}>
-          Remove
+      {has ? (
+        <button type="button" className="button" disabled={busy} onClick={() => act(remove())}>
+          Remove key
         </button>
       ) : (
         <form
           className="key-form"
           onSubmit={(event) => {
             event.preventDefault();
-            act(saveEngineKey(key));
+            act(save(key));
           }}
         >
           <input
@@ -271,11 +295,11 @@ function KeyRow({ all }: { all: Everything }) {
             autoComplete="off"
             spellCheck={false}
             placeholder="Paste your key"
-            aria-label="Key"
+            aria-label={title === "Key" ? title : `${title} key`}
             onChange={(event) => setKey(event.target.value)}
           />
-          <button type="submit" className="button primary" disabled={!key.trim()}>
-            Save
+          <button type="submit" className="button primary" disabled={busy || !key.trim()}>
+            {busy ? "Checking…" : "Save"}
           </button>
         </form>
       )}
@@ -480,6 +504,90 @@ function ModelPart({ all, change }: PartProps) {
   );
 }
 
+const SERVICES: readonly { id: KeyedService; name: string; about: string; page: string }[] = [
+  {
+    id: "tinyfish",
+    name: "TinyFish",
+    about: "Searches the web and reads pages. The free plan covers 500 searches an hour.",
+    page: "https://agent.tinyfish.ai/sign-up",
+  },
+  {
+    id: "exa",
+    name: "Exa",
+    about: "Searches the web and reads pages. Works without a key too, up to a daily limit.",
+    page: "https://dashboard.exa.ai/api-keys",
+  },
+  {
+    id: "tavily",
+    name: "Tavily",
+    about: "Searches the web and reads pages. The free plan covers 1,000 searches a month.",
+    page: "https://app.tavily.com/home",
+  },
+  {
+    id: "firecrawl",
+    name: "Firecrawl",
+    about:
+      "Company filings, earnings calls, insider trades, interest rates and inflation, in Finance mode. Each lookup uses some of your monthly credits.",
+    page: "https://www.firecrawl.dev/app/api-keys",
+  },
+];
+
+function Sources({ all, change }: PartProps) {
+  const { settings, searches, keys } = all;
+  const names = searches.map((s) => (s.id === "own" ? `${s.name} (your model's own)` : s.name));
+  const chosen = settings.search_service === "auto" || searches.some((s) => s.id === settings.search_service);
+  return (
+    <>
+      <Row
+        title="Search the web"
+        text="Lets any chat look things up. A search service gets the search words and the pages to open, and nothing about your accounts."
+      >
+        <Switch label="Search the web" checked={settings.web_search} onChange={(web_search) => change({ web_search })} />
+      </Row>
+      {settings.web_search && (
+        <Row
+          title="Search with"
+          text={`Automatic starts with ${names[0]}${names.length > 1 ? `, and goes on to ${names.slice(1).join(", then ")} if that can't answer` : ""}.`}
+        >
+          <Select
+            label="Search with"
+            value={chosen ? settings.search_service : "auto"}
+            options={[["auto", "Automatic"] as const, ...searches.map((s) => [s.id, s.name] as const)]}
+            onChange={(search_service) => change({ search_service })}
+          />
+        </Row>
+      )}
+      <Row
+        title="Live market data"
+        setting="market_data"
+        text="Prices and company figures from Yahoo Finance. TradingView and CoinGecko fill in when it has no answer, and Forex Factory has the week's economic events. They are sent only ticker symbols, never your amounts."
+      >
+        <Switch label="Live market data" checked={settings.market_data} onChange={(market_data) => change({ market_data })} />
+      </Row>
+      {SERVICES.map((service) => (
+        <KeyRow
+          key={service.id}
+          all={all}
+          title={service.name}
+          has={keys[service.id]}
+          about={
+            <>
+              {service.about}{" "}
+              {!keys[service.id] && (
+                <a href={service.page} target="_blank" rel="noreferrer">
+                  Get a key
+                </a>
+              )}
+            </>
+          }
+          save={(key) => saveServiceKey(service.id, key)}
+          remove={() => removeServiceKey(service.id)}
+        />
+      ))}
+    </>
+  );
+}
+
 function Finance({
   all: { settings },
   change,
@@ -513,13 +621,6 @@ function Finance({
       </Row>
       <Row title="Sync every day" setting="auto_sync" text="Brings in new transactions once a day while Marmalade is open.">
         <Switch label="Sync every day" checked={settings.auto_sync} onChange={(auto_sync) => change({ auto_sync })} />
-      </Row>
-      <Row
-        title="Live market data"
-        setting="market_data"
-        text="Prices, price history and company figures from Yahoo Finance, which is sent only ticker symbols. Time Regulator says when the market has been open, and is sent only the exchange and when prices were last fetched. Neither is sent your amounts."
-      >
-        <Switch label="Live market data" checked={settings.market_data} onChange={(market_data) => change({ market_data })} />
       </Row>
       <Row
         title="Run calculations as code"
@@ -576,15 +677,13 @@ function Data({ all }: { all: Everything }) {
         title="What goes over the internet"
         text={
           <>
-            {all.abilities.auto_sync || all.settings.market_data
-              ? [
-                  all.abilities.auto_sync && "a daily request to SimpleFIN for your accounts",
-                  all.settings.market_data && "ticker symbols to Yahoo Finance and market hours questions to Time Regulator",
-                ]
-                  .filter(Boolean)
-                  .join(", and ")
-                  .replace(/^a/, "A") + "."
-              : "Nothing about your accounts, except when you press Sync."}{" "}
+            {all.abilities.auto_sync
+              ? "A daily request to SimpleFIN for your accounts. "
+              : "Nothing about your accounts, except when you press Sync. "}
+            {all.settings.market_data &&
+              "Ticker symbols go to Yahoo Finance, and to TradingView or CoinGecko when it has no answer. Time Regulator is asked about market hours. "}
+            {all.settings.web_search && "When the assistant searches the web, the search words go to the search service. "}
+            {all.abilities.library && "What it looks up in Firecrawl's finance library goes to Firecrawl. "}
             {all.engine_away
               ? `Your chats go to ${all.engine_away}, which runs the model.`
               : "Your chats never leave this computer."}
@@ -637,6 +736,7 @@ export function SettingsDialog({
         {parts && section === "chat" && <ChatPart {...parts} />}
         {parts && section === "model" && <ModelPart {...parts} />}
         {all && section === "hardware" && <Hardware all={all} />}
+        {parts && section === "sources" && <Sources {...parts} />}
         {parts && section === "finance" && (
           <Finance {...parts} connection={connection} onMoney={onMoney} onMoneyChanged={onMoneyChanged} />
         )}

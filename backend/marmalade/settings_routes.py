@@ -1,12 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The API for settings and the engine. One answer holds the choices and what they come to."""
 
+from dataclasses import replace
 from typing import Any, Literal
 
+import anyio.to_thread
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ValidationError
 
-from marmalade import engine_key, engines, hardware, secrets_store, settings, state
+from marmalade import (
+    engine_key,
+    engines,
+    hardware,
+    library,
+    secrets_store,
+    settings,
+    state,
+    websearch,
+)
 from marmalade.config import data_dir
 from marmalade.engine import EngineInfo, engine_info
 from marmalade.plan import Abilities, EnginePlan, Note, away, notes, plan_engine
@@ -42,6 +53,11 @@ class OfferedModel(BaseModel):
     thinking: bool | None
 
 
+class SearchChoice(BaseModel):
+    id: str
+    name: str
+
+
 class Everything(BaseModel):
     settings: settings.Settings
     defaults: settings.Settings
@@ -61,6 +77,8 @@ class Everything(BaseModel):
     data_dir: str
     models_dir: str
     key_place: Literal["keyring", "file"]
+    searches: list[SearchChoice]  # what the web can be searched with, in the order it is tried
+    keys: dict[str, bool]  # whether there is a key for each service that takes one
 
 
 def _engine(chosen: settings.Settings, info: EngineInfo) -> EngineState:
@@ -111,6 +129,8 @@ async def read_settings() -> Everything:
             )
         )
     raw = hardware.memory()
+    anything = now.settings.model_copy(update={"web_search": True, "search_service": "auto"})
+    searches = await anyio.to_thread.run_sync(websearch.services, anything, now.target)
     return Everything(
         settings=now.settings,
         defaults=settings.Settings(),
@@ -146,6 +166,8 @@ async def read_settings() -> Everything:
         data_dir=str(data_dir()),
         models_dir=str(engines.models_dir()),
         key_place="file" if secrets_store.uses_file() else "keyring",
+        searches=[SearchChoice(id=s.id, name=s.name) for s in searches],
+        keys={name: engine_key.load(home) is not None for name, home in KEY_HOMES.items()},
     )
 
 
@@ -185,8 +207,40 @@ async def remove_key() -> Everything:
     return await read_settings()
 
 
+KEY_HOMES = {s.id: s.home for s in websearch.KEYED} | {"firecrawl": library.HOME}
+
+
+@router.put("/keys/{service}")
+async def save_service_key(service: str, body: Key) -> Everything:
+    """Keep a key for a search or data service, once it has been seen to work."""
+    if service not in KEY_HOMES:
+        raise HTTPException(404, "No such service")
+    try:
+        key = engine_key.tidy(body.key)
+        if service == "firecrawl":
+            await anyio.to_thread.run_sync(library.check, key)
+        else:
+            found = next(s for s in websearch.KEYED if s.id == service)
+            await anyio.to_thread.run_sync(websearch.check, replace(found, key=key))
+        engine_key.save(KEY_HOMES[service], key)
+        if service != "firecrawl":
+            settings.change({"web_search": True})  # nobody adds a search they don't want used
+    except (engine_key.KeyProblem, websearch.SearchProblem) as error:
+        raise HTTPException(422, str(error)) from error
+    return await read_settings()
+
+
+@router.delete("/keys/{service}")
+async def remove_service_key(service: str) -> Everything:
+    if service not in KEY_HOMES:
+        raise HTTPException(404, "No such service")
+    engine_key.remove(KEY_HOMES[service])
+    return await read_settings()
+
+
 class Amount(BaseModel):
     used: int  # MiB
+    free: int
     total: int
 
 
@@ -210,7 +264,9 @@ def read_hardware() -> HardwareReading:
     chosen = settings.load()
     pids = engines.processes(chosen)
     free, total = hardware.ram()
-    ram = Amount(used=total - free, total=total) if free is not None and total else None
+    ram = None
+    if free is not None and total:
+        ram = Amount(used=total - free, free=free, total=total)
     return HardwareReading(
         ram=ram,
         cards=[
@@ -218,6 +274,7 @@ def read_hardware() -> HardwareReading:
                 name=card.name,
                 load=card.load,
                 used=card.used,
+                free=card.free,
                 total=card.total,
                 engine=sum(mib for pid, mib in card.processes.items() if pid in pids),
             )

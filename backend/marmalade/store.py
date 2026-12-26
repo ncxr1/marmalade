@@ -29,6 +29,7 @@ class Conversation(BaseModel):
     title: str
     mode: str
     place: str
+    project_id: str | None
     created_at: str
     updated_at: str
 
@@ -46,18 +47,21 @@ def _conversation(row: sqlite3.Row) -> Conversation:
 
 
 def create_conversation(
-    conn: sqlite3.Connection, mode: Mode = "chat", place: Place = ""
+    conn: sqlite3.Connection,
+    mode: Mode = "chat",
+    place: Place = "",
+    project_id: str | None = None,
 ) -> Conversation:
     conversation_id = uuid.uuid4().hex
     now = _now()
     with conn:
         conn.execute(
-            "INSERT INTO conversations (id, title, mode, place, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (conversation_id, DEFAULT_TITLE, mode, place, now, now),
+            "INSERT INTO conversations (id, title, mode, place, project_id, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (conversation_id, DEFAULT_TITLE, mode, place, project_id, now, now),
         )
     return Conversation(
-        id=conversation_id, title=DEFAULT_TITLE, mode=mode, place=place,
+        id=conversation_id, title=DEFAULT_TITLE, mode=mode, place=place, project_id=project_id,
         created_at=now, updated_at=now,
     )  # fmt: skip
 
@@ -113,6 +117,16 @@ def change_conversation(
             (title, mode, conversation_id),
         )
     return cursor.rowcount > 0
+
+
+def move_conversation(
+    conn: sqlite3.Connection, conversation_id: str, project_id: str | None
+) -> None:
+    """Put a conversation in a project, or with None take it out of the one it is in."""
+    with conn:
+        conn.execute(
+            "UPDATE conversations SET project_id = ? WHERE id = ?", (project_id, conversation_id)
+        )
 
 
 def delete_conversation(conn: sqlite3.Connection, conversation_id: str) -> bool:

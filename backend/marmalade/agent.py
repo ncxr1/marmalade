@@ -50,6 +50,7 @@ class Turn:
     context: int
     tools_in_text: bool = False
     said: list[figures.Said] = field(default_factory=list[figures.Said])  # its earlier answers
+    check: bool = True  # whether its figures are checked against what was looked up
 
     # Filled in while it runs, so a stopped answer can still be saved.
     content: str = ""
@@ -64,6 +65,11 @@ Stream = Callable[[Request], AsyncIterator[Delta]]
 def tokens(value: Any) -> int:
     text = value if isinstance(value, str) else compact(value)
     return int(len(text) / CHARS_PER_TOKEN) + 4
+
+
+def result_room(context: int) -> int:
+    """How many characters one lookup may take up."""
+    return int(context * 0.25 * CHARS_PER_TOKEN)
 
 
 def reply_room(context: int, thinking: bool | None) -> int:
@@ -172,8 +178,7 @@ async def _use(call: Call, turn: Turn, seen: set[str]) -> Json:
     except Exception as error:
         step["result"] = f"Error: this tool failed ({type(error).__name__})."
         return step
-    most = int(turn.context * 0.25 * CHARS_PER_TOKEN)
-    text = result.text
+    most, text = result_room(turn.context), result.text
     step.update(
         ok=True,
         result=text if len(text) <= most else text[:most] + "\n(cut, ask for less)",
@@ -305,7 +310,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             round_number = turn.rounds
             messages.append({"role": "user", "content": ANSWER_NOW})
             continue
-        if may_call and not sent_back and (guessed := _made_up(turn)):
+        if turn.check and may_call and not sent_back and (guessed := _made_up(turn)):
             sent_back = True
             answer: Json = {"role": "assistant", "content": turn.content.strip()}
             if source:
@@ -316,7 +321,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
         if cut_off:
             yield Event("cut_off", {})
         break
-    if turn.tools and turn.content.strip():
+    if turn.check and turn.tools and turn.content.strip():
         checked = figures.count(turn.content)
         if checked:
             turn.checked = {"checked": checked, "missing": _untraced(turn)}

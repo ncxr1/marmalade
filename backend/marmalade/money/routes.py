@@ -193,6 +193,32 @@ def read_portfolio(refresh: bool = False) -> dict[str, Any]:
     return {"portfolio": found, "typed": typed, "market_data": live, "connection": link}
 
 
+def _market_symbol(symbol: str, kind: str) -> str:
+    if not settings.load().market_data:
+        raise HTTPException(409, "Market data is off.")
+    return market.yahoo_symbol(symbol, kind)
+
+
+@router.get("/portfolio/details")
+def holding_details(symbol: str, kind: str = "") -> market.Details:
+    """What a holding is, for the window that opens when it is clicked."""
+    try:
+        return market.details(_market_symbol(symbol, kind))
+    except market.MarketError as error:
+        raise HTTPException(404, str(error)) from error
+
+
+@router.get("/portfolio/prices")
+def holding_prices(symbol: str, kind: str = "", period: str = "1y") -> list[insights.Point]:
+    """Past closing prices of one holding."""
+    if period not in market.RANGES:
+        raise HTTPException(422, "No such period")
+    wanted = _market_symbol(symbol, kind)
+    with closing(connect()) as conn:
+        found = market.history(conn, [wanted], market.RANGES[period])
+    return [insights.Point(date=day, value=close) for day, close in found.get(wanted, [])]
+
+
 @router.get("/portfolio/performance")
 def portfolio_performance(period: str = "all") -> portfolio.Performance | None:
     if not settings.load().market_data:

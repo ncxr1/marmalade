@@ -74,6 +74,7 @@ class Card:
     used: int  # MiB of its memory
     total: int
     processes: dict[int, int]  # MiB of that memory, by process
+    free: int  # MiB; less than total minus used, as the driver keeps some for itself
 
 
 def _number(node: ElementTree.Element, path: str) -> int | None:
@@ -109,7 +110,9 @@ def cards() -> list[Card]:
                 processes[pid] = processes.get(pid, 0) + held
         name = gpu.findtext("product_name", "Graphics card")
         load = _number(gpu, "utilization/gpu_util")
-        found.append(Card(name, load, used, total, processes))
+        free = _number(gpu, "fb_memory_usage/free")
+        free = total - used if free is None else free
+        found.append(Card(name, load, used, total, processes, free))
     return found
 
 

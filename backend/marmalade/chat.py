@@ -2,6 +2,7 @@
 """The chat API: saved conversations and streamed replies."""
 
 import json
+import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import closing
 from typing import Any
@@ -11,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from marmalade import agent, engines, state, store
+from marmalade import agent, engines, files, projects, state, store, websearch
 from marmalade.db import connect
 from marmalade.engine import stream_chat
 from marmalade.money.accounts import today
@@ -26,6 +27,7 @@ KEEP_STEPS = 2  # how many earlier answers go back to the model with their looku
 class NewConversation(BaseModel):
     mode: store.Mode = "chat"
     place: store.Place = ""
+    project_id: str | None = None
 
 
 class NewMessage(BaseModel):
@@ -36,6 +38,12 @@ class NewMessage(BaseModel):
 class Change(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     mode: store.Mode | None = None
+    project_id: str | None = None  # "" takes it out of its project
+
+
+def _need_project(conn: sqlite3.Connection, project_id: str | None) -> None:
+    if project_id and projects.find(conn, project_id) is None:
+        raise HTTPException(404, "No such project")
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -57,7 +65,8 @@ def list_conversations(search: str = "") -> list[store.Conversation]:
 def create_conversation(body: NewConversation | None = None) -> store.Conversation:
     body = body or NewConversation()
     with closing(connect()) as conn:
-        return store.create_conversation(conn, body.mode, body.place)
+        _need_project(conn, body.project_id)
+        return store.create_conversation(conn, body.mode, body.place, body.project_id)
 
 
 @router.get("/conversations/{conversation_id}")
@@ -73,7 +82,10 @@ def get_conversation(conversation_id: str) -> store.ConversationDetail:
 def change_conversation(conversation_id: str, body: Change) -> store.Conversation:
     title = body.title.strip() if body.title else None
     with closing(connect()) as conn:
+        _need_project(conn, body.project_id)
         store.change_conversation(conn, conversation_id, title or None, body.mode)
+        if body.project_id is not None:
+            store.move_conversation(conn, conversation_id, body.project_id or None)
         found = store.get_conversation(conn, conversation_id)
     if found is None:
         raise HTTPException(404, "No such conversation")
@@ -104,17 +116,32 @@ async def _prepare(conversation_id: str) -> agent.Turn:
         conversation = store.get_conversation(conn, conversation_id)
         if conversation is None:
             raise EngineError("This chat was deleted.")
+        project = conversation.project_id
+        kept = [file.name for file in files.listed(conn, project)] if project else []
         prompt = system_prompt(
-            conn, conversation.mode, conversation.place, now.settings, now.abilities, today()
-        )
+            conn, conversation.mode, conversation.place, now.settings, now.abilities, today(),
+            projects.find(conn, project) if project else None, kept,
+        )  # fmt: skip
     finance = conversation.mode == "finance"
     context = now.abilities.context
+    history = _history(conversation.messages)
+    # Its own answers don't count: an address in one may be made up.
+    shown = [str(m["content"]) for m in history if m["role"] != "assistant"]
     return agent.Turn(
         target=now.target,
         system=prompt,
-        history=_history(conversation.messages),
-        tools=available(now.abilities) if finance else {},
-        setup=Setup(now.abilities, rows=60 if context >= 16384 else 25),
+        history=history,
+        tools=available(now.abilities, finance, bool(kept)),
+        setup=Setup(
+            now.abilities,
+            rows=60 if context >= 16384 else 25,
+            room=agent.result_room(context),
+            web=now.web,
+            seen=websearch.links("\n".join(shown)),
+            library=now.library,
+            project=project,
+        ),
+        check=finance,
         rounds=now.settings.tool_rounds,
         temperature=now.settings.temperature,
         thinking=None if now.engine.thinking is False else now.abilities.thinking,

@@ -3,12 +3,12 @@
 
 import time
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import anyio
 import anyio.to_thread
 
-from marmalade import config, engine_key, engines, hardware, sandbox, settings
+from marmalade import config, engine_key, engines, hardware, library, sandbox, settings, websearch
 from marmalade.db import connect
 from marmalade.engine import EngineInfo, engine_info
 from marmalade.money.accounts import connection_row, summary_row
@@ -25,6 +25,8 @@ class Now:
     target: Target
     situation: Situation
     abilities: Abilities
+    web: list[websearch.Service]  # what the web is searched with, best first
+    library: str | None = field(default=None, repr=False)  # the key to the finance library
 
 
 def memory() -> hardware.Memory:
@@ -77,7 +79,10 @@ async def now() -> Now:
         able = able.model_copy(update={"tools": info.tools})
     if info.thinking is not None:
         able = able.model_copy(update={"thinking": chosen.thinking and info.thinking})
-    return Now(chosen, info, aim, situation, able)
+    web = await anyio.to_thread.run_sync(websearch.services, chosen, aim)
+    secret = await anyio.to_thread.run_sync(library.key)
+    able = able.model_copy(update={"web": bool(web), "library": secret is not None})
+    return Now(chosen, info, aim, situation, able, web, secret)
 
 
 def needs_start(chosen: settings.Settings, online: bool) -> bool:

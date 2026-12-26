@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { Cell, Unit } from "./api";
+import type { Cell, FactUnit, Unit } from "./api";
 
 export const HIDDEN = "••••";
 
@@ -38,6 +38,8 @@ const compact = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 1,
 });
+
+const big = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 
 /** A short number for an axis: $1.2K, 40%. `most` is the largest on that axis. */
 export function axis(value: number, unit: Unit, most: number, currency = "USD"): string {
@@ -87,6 +89,11 @@ export function ago(iso: string, now = Date.now()): string {
   return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
+export function fileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} bytes`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
 export const gigabytes = (mebibytes: number) => `${(mebibytes / 1024).toFixed(1)} GB`;
 export const tokens = (count: number) =>
   count >= 1024 * 1024
@@ -115,3 +122,21 @@ export function download(name: string, text: string) {
 }
 
 export const MISSING = "–";
+
+/** Who a web address belongs to: "https://www.bankofcanada.ca/rates" is bankofcanada.ca. */
+export function siteOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+/** A fact about a holding, such as its size or its yearly fee. */
+export function fact(value: number | string, unit: FactUnit, currency = "USD"): string {
+  if (typeof value === "string") return unit === "date" ? longDate(value) : value;
+  if (unit === "percent") return `${value.toFixed(2)}%`;
+  if (unit === "price") return money(value, currency, Math.abs(value) < 1 ? 4 : 2);
+  const short = Math.abs(value) >= 1e6 ? big.format(value) : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return unit === "money" ? `${money(0, currency, 0).replace(/[\d\s]/g, "")}${short}` : short;
+}

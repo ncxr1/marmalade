@@ -5,13 +5,13 @@ import type { ReactNode } from "react";
 // code blocks, quotes, tables, links, and bullet or numbered lists. It builds React elements, never HTML
 // strings, and links only open web pages.
 
-const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*[^*\s][^*\n]*\*)/g;
-const LINK = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/;
+const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|\*[^*\s][^*\n]*\*)/g;
+const LINK = /^\[([^\]]+)\]\((https?:\/\/\S+)\)$/;
 
 export function renderInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
+      return <strong key={index}>{renderInline(part.slice(2, -2))}</strong>;
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return <code key={index}>{part.slice(1, -1)}</code>;

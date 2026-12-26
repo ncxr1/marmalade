@@ -48,6 +48,10 @@ class Settings(BaseModel):
     start_on_open: bool = False
     stop_when_idle: Annotated[int, Field(ge=0, le=240)] = 0  # minutes, 0 is never
 
+    # Looking things up
+    web_search: bool = False
+    search_service: Literal["auto", "own", "tinyfish", "exa", "tavily", "free"] = "auto"
+
     # Finance
     market_data: bool = False
     auto_sync: bool = True

@@ -6,6 +6,7 @@ import type { Conversation, Period, PortfolioPageData, PortfolioPerformance, Pos
 import { Assistant } from "./Assistant";
 import { Chart, Split } from "./charts";
 import { MISSING, ago, change, daysSince, longDate, percent } from "./format";
+import { HoldingDetails } from "./HoldingDetails";
 import { PageHeader } from "./PageHeader";
 import { useHidden, useMoney } from "./privacy";
 import { useSettings } from "./settingsContext";
@@ -134,7 +135,15 @@ function Performance({ stamp }: { stamp: string }) {
 
 type SortKey = "name" | "shares" | "price" | "value" | "gain" | "day_rate";
 
-function Holdings({ positions, live }: { positions: Position[]; live: boolean }) {
+function Holdings({
+  positions,
+  live,
+  onOpen,
+}: {
+  positions: Position[];
+  live: boolean;
+  onOpen: (position: Position) => void;
+}) {
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "value", down: true });
   const money = useMoney();
   const hidden = useHidden();
@@ -166,9 +175,15 @@ function Holdings({ positions, live }: { positions: Position[]; live: boolean })
       </thead>
       <tbody>
         {rows.map((p) => (
-          <tr key={`${p.symbol}${p.name}`}>
+          <tr key={`${p.symbol}${p.name}`} className={p.kind === "cash" ? "" : "opens"} onClick={() => p.kind !== "cash" && onOpen(p)}>
             <td>
-              <b>{p.symbol || p.name}</b>
+              {p.kind === "cash" ? (
+                <b>{p.name}</b>
+              ) : (
+                <button type="button" aria-label={`About ${p.symbol || p.name}`}>
+                  <b>{p.symbol || p.name}</b>
+                </button>
+              )}
               {p.symbol && <small>{p.name}</small>}
             </td>
             <td className="number shares">
@@ -301,6 +316,7 @@ export function PortfolioPage({
   const [data, setData] = useState(keptPage);
   const [problem, setProblem] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
+  const [opened, setOpened] = useState<Position | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const { all, change: changeSettings } = useSettings();
   const market = all?.settings.market_data;
@@ -430,7 +446,7 @@ export function PortfolioPage({
                   Type in holdings
                 </button>
               </div>
-              <Holdings positions={p.positions} live={live} />
+              <Holdings positions={p.positions} live={live} onOpen={setOpened} />
             </section>
             <section>
               <h2>How it's divided</h2>
@@ -454,6 +470,15 @@ export function PortfolioPage({
               </div>
             </section>
           </>
+        )}
+        {opened && p && (
+          <HoldingDetails
+            position={opened}
+            currency={p.currency}
+            market={market ?? false}
+            onMarket={() => void changeSettings({ market_data: true })}
+            onClose={() => setOpened(null)}
+          />
         )}
         {typing && data && <TypedHoldings data={data} onClose={() => setTyping(false)} onChanged={changed} />}
       </main>

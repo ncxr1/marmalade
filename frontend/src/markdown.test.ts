@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { closeBold, parseBlocks } from "./markdown";
+import { closeBold, parseBlocks, renderInline } from "./markdown";
 
 describe("parseBlocks", () => {
   it("reads headings, paragraphs and numbered lists", () => {
@@ -38,5 +38,20 @@ describe("closeBold", () => {
     expect(closeBold("It is **very imp")).toBe("It is **very imp**");
     expect(closeBold("It is **")).toBe("It is ");
     expect(closeBold("It is **done** now")).toBe("It is **done** now");
+  });
+});
+
+describe("renderInline", () => {
+  const links = (text: string) => renderInline(text).filter((part) => typeof part === "object").map((part) => (part as { props: { href?: string } }).props.href);
+
+  it("keeps an address with brackets in it whole", () => {
+    expect(links("See [Beta](https://en.wikipedia.org/wiki/Beta_(finance)) and [more](https://example.com).")).toEqual([
+      "https://en.wikipedia.org/wiki/Beta_(finance)",
+      "https://example.com",
+    ]);
+  });
+
+  it("only links to web pages", () => {
+    expect(links("[no](javascript:alert(1)) [no](file:///etc/passwd)")).toEqual([]);
   });
 });

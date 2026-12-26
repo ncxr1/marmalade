@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useSyncExternalStore } from "react";
 
-export type Route = { page: "chat"; id: string | null } | { page: "money" } | { page: "portfolio" };
+export type Route =
+  | { page: "chat"; id: string | null }
+  | { page: "project"; id: string }
+  | { page: "money" }
+  | { page: "portfolio" };
 
 export function parseRoute(hash: string): Route {
   const [page, id] = hash.replace(/^#\/?/, "").split("/");
   if (page === "money" || page === "portfolio") return { page };
+  if (page === "project" && id) return { page, id };
   return { page: "chat", id: page === "chat" && id ? id : null };
 }
 
 export const routeHash = (route: Route) =>
-  route.page === "chat" ? (route.id ? `#/chat/${route.id}` : "#/") : `#/${route.page}`;
+  "id" in route ? (route.id ? `#/${route.page}/${route.id}` : "#/") : `#/${route.page}`;
 
 const subscribe = (listener: () => void) => {
   window.addEventListener("hashchange", listener);

@@ -4,12 +4,15 @@ import { useState } from "react";
 import type { Step, StepView } from "./api";
 import { Chart } from "./charts";
 import { DataTable } from "./DataTable";
-import { label } from "./format";
+import { label, siteOf } from "./format";
 import { Icon } from "./icons";
+
+// Lookups whose tables are for the assistant to work with.
+const WORKING = new Set(["get_overview", "find_finance_data", "get_details"]);
 
 /** Results made to be looked at are shown with the answer. The rest stays inside its step. */
 export function belongsWithAnswer(step: Step): boolean {
-  if (!step.ok || !step.view || step.name === "get_overview") return false;
+  if (!step.ok || !step.view || WORKING.has(step.name)) return false;
   return step.view.type === "chart" || (step.view.type === "table" && step.view.rows.length > 1);
 }
 
@@ -21,6 +24,22 @@ export function View({ view }: { view: StepView }) {
       return <DataTable view={view} />;
     case "calc":
       return <pre>{view.text}</pre>;
+    case "links":
+      return (
+        <ul className="links">
+          {view.items.map((item) => (
+            <li key={item.url}>
+              <a href={item.url} target="_blank" rel="noreferrer">
+                {item.title}
+              </a>
+              <small>
+                {siteOf(item.url)}
+                {item.date && `, ${label(item.date)}`}
+              </small>
+            </li>
+          ))}
+        </ul>
+      );
     case "code":
       return (
         <>

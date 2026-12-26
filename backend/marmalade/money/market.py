@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Market prices and company figures from Yahoo Finance, through yfinance.
+"""Market prices and company figures from Yahoo Finance, through yfinance. What it has no answer
+for comes from backup.py.
 
 Only used while market data is turned on. What is sent is the ticker symbols asked about, and
 never amounts, shares or anything else about the user.
@@ -11,19 +12,20 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
-from typing import Any
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from marmalade.config import data_dir
-from marmalade.money import hours
+from marmalade.money import backup, hours
 from marmalade.money.accounts import now, today
 
 BENCHMARK = "SPY"
 BENCHMARK_ZONE = "America/New_York"
 SYMBOL = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$")
 RANGES = {"1m": 31, "3m": 92, "6m": 183, "1y": 366, "5y": 1827}
+YAHOO = "Yahoo Finance"
 COINS = {"BTC", "ETH", "SOL", "ADA", "XRP", "DOGE", "LTC", "DOT", "AVAX", "LINK"}
 
 
@@ -41,6 +43,7 @@ class Quote(BaseModel):
     previous_close: float | None
     fetched_at: str
     zone: str = ""  # the exchange's time zone
+    source: str = YAHOO
 
 
 def yahoo_symbol(symbol: str, kind: str = "") -> str:
@@ -93,12 +96,31 @@ def _fetch_quote(symbol: str) -> Quote | None:
     )
 
 
+def _find_quote(symbol: str, old: Quote | None) -> Quote | None:
+    """From Yahoo, or from elsewhere when it has no answer."""
+    quote = _fetch_quote(symbol)
+    if quote is not None or (other := backup.look_up(symbol)) is None:
+        return quote
+    fields = {key: other[key] for key in ("price", "previous_close", "currency", "source")}
+    fields["fetched_at"] = now().isoformat(timespec="seconds")
+    if old is not None:  # Yahoo has answered before, and knew more about it
+        return old.model_copy(update=fields)
+    return Quote(
+        symbol=symbol,
+        name=str(other["name"])[:80],
+        kind=other["kind"],
+        sector=other["sector"],
+        zone="" if other["kind"] == "crypto" else BENCHMARK_ZONE,
+        **fields,
+    )
+
+
 def saved_quotes(conn: sqlite3.Connection) -> dict[str, Quote]:
     rows = conn.execute("SELECT * FROM quotes").fetchall()
     return {r["symbol"]: Quote(**{k: r[k] for k in Quote.model_fields}) for r in rows}
 
 
-# What Yahoo had nothing for, and when, so that it isn't asked about on every look.
+# What nobody had anything for, and when, so that it isn't asked about on every look.
 _nothing: dict[str, datetime] = {}
 
 
@@ -123,12 +145,13 @@ def quotes(
     stale = [s for s in wanted if fresh or due(s)]
     if stale:
         with ThreadPoolExecutor(4) as pool:
-            found = [q for q in pool.map(_fetch_quote, stale) if q]
+            olds = [saved.get(symbol) for symbol in stale]
+            found = [q for q in pool.map(_find_quote, stale, olds) if q]
         with conn:
             conn.executemany(
                 "INSERT OR REPLACE INTO quotes (symbol, name, kind, sector, currency, price, "
-                "previous_close, fetched_at, zone) VALUES (:symbol, :name, :kind, :sector, "
-                ":currency, :price, :previous_close, :fetched_at, :zone)",
+                "previous_close, fetched_at, zone, source) VALUES (:symbol, :name, :kind, "
+                ":sector, :currency, :price, :previous_close, :fetched_at, :zone, :source)",
                 [q.model_dump() for q in found],
             )
         saved.update({q.symbol: q for q in found})
@@ -179,7 +202,7 @@ def history(
         found = _download(needed, since)
         with conn:
             for symbol in needed:
-                points = found.get(symbol)
+                points = found.get(symbol) or backup.past(symbol, since)
                 if not points:
                     _nothing[f"history {symbol} {since}"] = moment
                     continue
@@ -225,6 +248,150 @@ RATIOS = {
 }
 
 
+class Fact(BaseModel):
+    name: str
+    value: float | str
+    unit: Literal["price", "money", "percent", "number", "date", "text"]
+
+
+class Details(BaseModel):
+    symbol: str
+    name: str
+    kind: str
+    currency: str
+    sector: str = ""
+    industry: str = ""
+    about: str = ""
+    facts: list[Fact]
+    source: str = YAHOO
+    fetched_at: str
+
+
+# Yahoo's name, ours, the unit, and what to multiply by to get it.
+Line = tuple[str, str, Literal["price", "money", "percent", "number", "date", "text"], float]
+COMPANY: list[Line] = [
+    ("marketCap", "Market value", "money", 1),
+    ("trailingPE", "P/E, last 12 months", "number", 1),
+    ("forwardPE", "P/E, next 12 months", "number", 1),
+    ("trailingEps", "Earnings per share", "price", 1),
+    ("dividendYield", "Dividend yield", "percent", 1),
+    ("dividendRate", "Dividend per share, yearly", "price", 1),
+    ("exDividendDate", "Ex-dividend date", "date", 1),
+    ("totalRevenue", "Revenue, last 12 months", "money", 1),
+    ("profitMargins", "Profit margin", "percent", 100),
+    ("earningsTimestampStart", "Next earnings", "date", 1),
+]
+FUND: list[Line] = [
+    ("netExpenseRatio", "Yearly fee", "percent", 1),
+    ("yield", "Yield", "percent", 100),
+    ("totalAssets", "Fund size", "money", 1),
+    ("ytdReturn", "Return this year", "percent", 1),
+    ("threeYearAverageReturn", "3-year return, per year", "percent", 100),
+    ("fiveYearAverageReturn", "5-year return, per year", "percent", 100),
+    ("category", "Category", "text", 1),
+    ("fundFamily", "Run by", "text", 1),
+]
+COIN: list[Line] = [
+    ("marketCap", "Market value", "money", 1),
+    ("circulatingSupply", "Coins in circulation", "number", 1),
+    ("volume24Hr", "Traded in the last day", "money", 1),
+]
+EVERYTHING: list[Line] = [
+    ("fiftyTwoWeekLow", "52-week low", "price", 1),
+    ("fiftyTwoWeekHigh", "52-week high", "price", 1),
+]
+MOVES: list[Line] = [("beta", "Beta", "number", 1), ("beta3Year", "Beta", "number", 1)]
+
+
+def _facts(info: dict[str, Any], lines: list[Line]) -> list[Fact]:
+    found: list[Fact] = []
+    for key, name, unit, times in lines:
+        given = info.get(key)
+        if unit == "text":
+            if given:
+                found.append(Fact(name=name, value=str(given), unit=unit))
+        elif (number := _number(given)) is not None:
+            value: float | str = number * times
+            if unit == "date":
+                value = datetime.fromtimestamp(number, UTC).date().isoformat()
+                if key == "earningsTimestampStart" and value < today().isoformat():
+                    continue  # the next one isn't known yet
+            found.append(Fact(name=name, value=value, unit=unit))
+    return found
+
+
+def _yahoo_details(symbol: str) -> Details | None:
+    try:
+        info: dict[str, Any] = _library().Ticker(symbol).info or {}
+    except Exception:
+        return None
+    kind = KINDS.get(str(info.get("quoteType")), "other")
+    lines = {"stock": COMPANY, "crypto": COIN, "etf": FUND, "fund": FUND}.get(kind, [])
+    facts = _facts(info, [*lines, *EVERYTHING, *(MOVES if kind != "crypto" else [])])
+    if not facts:
+        return None
+    return Details(
+        symbol=symbol,
+        name=str(info.get("longName") or info.get("shortName") or symbol),
+        kind=kind,
+        currency=str(info.get("currency") or "USD"),
+        sector=str(info.get("sector") or ""),
+        industry=str(info.get("industry") or ""),
+        about=str(info.get("longBusinessSummary") or info.get("description") or ""),
+        facts=facts,
+        fetched_at=now().isoformat(timespec="seconds"),
+    )
+
+
+BACKUP: list[Line] = [
+    ("size", "Market value", "money", 1),
+    ("pe", "P/E, last 12 months", "number", 1),
+    ("yield", "Dividend yield", "percent", 1),
+    ("supply", "Coins in circulation", "number", 1),
+    ("low", "52-week low", "price", 1),
+    ("high", "52-week high", "price", 1),
+    ("peak", "Highest price ever", "price", 1),
+    ("beta", "Beta", "number", 1),
+]
+_details: dict[str, tuple[datetime, Details]] = {}
+DETAILS_EVERY = timedelta(hours=1)
+
+
+def details(symbol: str) -> Details:
+    """What a stock, fund or coin is, and its main figures."""
+    if not SYMBOL.match(symbol):
+        raise MarketError(f"{symbol} isn't a ticker symbol.")
+    if symbol in _details and now() - _details[symbol][0] < DETAILS_EVERY:
+        return _details[symbol][1]
+    found = _yahoo_details(symbol)
+    if found is None and (other := backup.look_up(symbol)):
+        found = Details(
+            symbol=symbol,
+            fetched_at=now().isoformat(timespec="seconds"),
+            facts=_facts(other, BACKUP),
+            **{k: other[k] for k in ("name", "kind", "currency", "sector", "industry", "source")},
+        )
+    if found is None:
+        raise MarketError(f"There is nothing on {symbol} right now.")
+    _details[symbol] = now(), found
+    return found
+
+
+def fact_text(fact: Fact, currency: str) -> str:
+    if isinstance(fact.value, str):
+        return fact.value
+    if fact.unit == "percent":
+        return f"{fact.value:.2f}%"
+    sign = "$" if currency == "USD" else f"{currency} "
+    if fact.unit == "price":
+        return f"{sign}{fact.value:,.2f}" if fact.value >= 1 else f"{sign}{fact.value:.4g}"
+    before = sign if fact.unit == "money" else ""
+    for size, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
+        if abs(fact.value) >= size:
+            return f"{before}{fact.value / size:,.2f} {word}"
+    return f"{before}{fact.value:,.2f}"
+
+
 class Financials(BaseModel):
     symbol: str
     name: str
@@ -232,6 +399,17 @@ class Financials(BaseModel):
     periods: list[str]
     rows: list[tuple[str, list[float | None]]]
     facts: dict[str, float]
+
+
+def dividends(symbol: str) -> list[tuple[str, float]]:
+    """What one share has been paid, oldest first."""
+    if not SYMBOL.match(symbol):
+        raise MarketError(f"{symbol} isn't a ticker symbol.")
+    try:
+        paid = _library().Ticker(symbol).dividends
+        return [(d.date().isoformat(), float(v)) for d, v in paid.items() if math.isfinite(v)]
+    except Exception as error:
+        raise MarketError("Yahoo Finance didn't answer. Try again in a moment.") from error
 
 
 def financials(symbol: str, quarterly: bool = False) -> Financials:

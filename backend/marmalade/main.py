@@ -17,6 +17,7 @@ from marmalade.db import connect
 from marmalade.money import accounts
 from marmalade.money.routes import router as money_router
 from marmalade.money.simplefin import SimpleFinError
+from marmalade.projects import router as projects_router
 from marmalade.secrets_store import SecretsUnavailable
 from marmalade.settings_routes import router as settings_router
 
@@ -60,8 +61,18 @@ async def _keep_doing_chores() -> None:
         first = False
 
 
+def _sort_again() -> None:
+    """The sorting rules improve between versions, so saved payments are sorted by them again."""
+    try:
+        with closing(connect()) as conn:
+            accounts.sort_again(conn)
+    except Exception:
+        log.exception("Saved payments were not sorted again")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+    await anyio.to_thread.run_sync(_sort_again)
     async with anyio.create_task_group() as group:
         group.start_soon(_keep_doing_chores)
         yield
@@ -104,6 +115,7 @@ async def secrets_unavailable(_: Request, error: Exception) -> JSONResponse:
 
 
 app.include_router(chat_router)
+app.include_router(projects_router)
 app.include_router(settings_router)
 app.include_router(money_router)
 

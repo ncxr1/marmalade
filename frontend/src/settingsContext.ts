@@ -3,7 +3,7 @@ import { createContext, useContext } from "react";
 
 import type { Engine, Everything, Settings } from "./api";
 
-export type Section = "general" | "chat" | "model" | "hardware" | "finance" | "data";
+export type Section = "general" | "chat" | "model" | "hardware" | "sources" | "finance" | "data";
 
 export interface SettingsStore {
   all: Everything | null; // null until the first answer

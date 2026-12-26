@@ -22,6 +22,7 @@ interface Props {
   height?: number;
   title: string; // read out to screen readers
   partial?: boolean; // the last bar is a period that isn't over
+  always?: boolean; // public amounts, such as a share price, which are never hidden
 }
 
 const LEFT = 52;
@@ -50,10 +51,10 @@ function barPath(x: number, y: number, width: number, height: number, down: bool
     : `M${x},${y + height}v${-(height - r)}q0,${-r} ${r},${-r}h${width - 2 * r}q${r},0 ${r},${r}v${height - r}z`;
 }
 
-export function Chart({ kind, labels, series: given, unit, currency, height = 220, title, partial }: Props) {
+export function Chart({ kind, labels, series: given, unit, currency, height = 220, title, partial, always }: Props) {
   const [box, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
-  const hidden = useHidden() && unit === "money";
+  const hidden = useHidden() && unit === "money" && !always;
   const series = foldSeries(given);
   const count = labels.length;
 

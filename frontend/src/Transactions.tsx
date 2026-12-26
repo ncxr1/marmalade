@@ -141,9 +141,12 @@ export function Transactions({
             {page.items.map((t) => (
               <tr key={t.id}>
                 <td className="date">{longDate(t.date)}</td>
-                <td data-tip={t.description}>
+                <td>
                   {t.merchant || MISSING}
                   {t.pending && <em className="tag">Pending</em>}
+                  {t.description.toLowerCase() !== t.merchant.toLowerCase() && (
+                    <small className="as-the-bank-has-it">{t.description}</small>
+                  )}
                 </td>
                 <td>
                   <Select

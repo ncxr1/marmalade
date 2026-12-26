@@ -411,6 +411,34 @@ def mark_transfers(conn: sqlite3.Connection) -> int:
     return len(changed) // 2
 
 
+def sort_again(conn: sqlite3.Connection) -> int:
+    """Apply today's rules to what is already saved, leaving what the user filed. A bank only
+    sends recent payments again, so older ones would otherwise keep an old mistake for ever."""
+    rows = conn.execute(
+        "SELECT t.id, t.description, t.amount, t.merchant, t.category, t.category_chosen, "
+        "a.kind FROM transactions t JOIN accounts a ON a.id = t.account_id"
+    ).fetchall()
+    chosen = rules(conn)
+    changed: list[tuple[str, str, int, int]] = []
+    for row in rows:
+        merchant = merchant_of(row["description"])
+        category, filed = row["category"], row["category_chosen"]
+        if not filed:
+            category = chosen.get(merchant) or categorize(
+                row["description"], row["amount"], row["kind"]
+            )
+            filed = int(merchant in chosen)
+        if (merchant, category) != (row["merchant"], row["category"]):
+            changed.append((merchant, category, filed, row["id"]))
+    with conn:
+        conn.executemany(
+            "UPDATE transactions SET merchant = ?, category = ?, category_chosen = ? WHERE id = ?",
+            changed,
+        )
+    mark_transfers(conn)
+    return len(changed)
+
+
 def set_category(
     conn: sqlite3.Connection, transaction_id: int, category: str, every: bool
 ) -> int | None:

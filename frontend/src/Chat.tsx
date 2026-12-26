@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { changeConversation, createConversation } from "./api";
 import type { Mode, Place } from "./api";
@@ -16,6 +17,8 @@ interface Props {
   suggestions: Record<Mode, string[]>;
   onMode?: (mode: Mode) => void; // missing where the mode is fixed
   onCreated: (id: string) => void;
+  project?: string; // the project a new chat goes in
+  children?: ReactNode; // shown under the message box of a new chat, in place of the suggestions
 }
 
 function Composer({
@@ -45,6 +48,8 @@ function Composer({
     box.style.height = `${Math.min(box.scrollHeight, 220)}px`;
   }, [text]);
   const finance = mode === "finance";
+  const { all, change } = useSettings();
+  const web = all?.settings.web_search ?? false;
   return (
     <form
       className="composer"
@@ -86,6 +91,18 @@ function Composer({
           >
             <Icon name="portfolio" size={16} />
             Finance
+          </button>
+        )}
+        {onMode && all && (
+          <button
+            type="button"
+            className="mode"
+            aria-pressed={web}
+            data-tip={web ? "Web is on: it can search the internet when it needs to" : "Turn on Web to let it search the internet"}
+            onClick={() => void change({ web_search: !web })}
+          >
+            <Icon name="globe" size={16} />
+            Web
           </button>
         )}
         <button
@@ -131,7 +148,7 @@ function Hurdle() {
   );
 }
 
-export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCreated }: Props) {
+export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCreated, project, children }: Props) {
   const thread = useThread(id);
   const { refresh } = useSettings();
   const [text, setText] = useState("");
@@ -160,7 +177,7 @@ export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCr
         void ask(id, content);
         return;
       }
-      const created = await createConversation(mode, place);
+      const created = await createConversation(mode, place, project);
       void ask(created.id, content);
       onCreated(created.id);
     } catch (error) {
@@ -191,6 +208,15 @@ export function Chat({ id, mode, place = "", greeting, suggestions, onMode, onCr
       />
     </div>
   );
+
+  if (empty && children) {
+    return (
+      <div className="chat-start">
+        {composer}
+        {children}
+      </div>
+    );
+  }
 
   if (empty) {
     return (

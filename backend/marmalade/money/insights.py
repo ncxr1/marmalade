@@ -264,6 +264,7 @@ class Recurring(BaseModel):
     next: str | None
     was: float | None  # what it cost before, if it went up
     choice: BillChoice
+    quiet: bool = False  # not paid for so long that it looks stopped, so it isn't counted
 
 
 def _step(day: date, cadence: Cadence, times: int = 1) -> date:
@@ -314,10 +315,14 @@ def _bill(
         items = [i for i in items if i["category"] not in (TRANSFER, "Cash")]
         if not items:
             return None
+    # Everything filed under Utilities or Subscriptions is listed, however old or irregular.
+    billed = [i for i in items if i["category"] in BILL_CATEGORIES]
+    if billed and rule is None:
+        items = billed  # other things bought from the same name are no part of the bill
     days = [date.fromisoformat(item["date"]) for item in items]
     pattern = _pattern(days)
     category = items[-1]["category"] if items else ""
-    if rule is None and category not in BILL_CATEGORIES and not (pattern and _alike(items)):
+    if rule is None and not billed and not (pattern and _alike(items)):
         return None
     choice = BillChoice(
         **({k: rule[k] for k in ("cadence", "amount", "due")} if rule is not None else {})
@@ -325,21 +330,25 @@ def _bill(
     cadence = choice.cadence or pattern or ("once" if len(items) == 1 else "varies")
     known = next((c for c in CADENCES if c[0] == cadence), None)
     last = days[-1] if days else None
-    if rule is None and last:  # it stopped
+    quiet = False
+    if rule is None and last:  # it looks stopped
         allowed = ONCE_DAYS if cadence == "once" else VARIES_DAYS
         if known:
             allowed = known[1] * 1.5 + known[2]
-        if (day - last).days > allowed:
+        quiet = (day - last).days > allowed
+        if quiet and not billed:
             return None
     amounts = [float(item["amount"]) for item in items]
     amount = choice.amount or (amounts[-1] if amounts else 0)
-    monthly = amount * known[3] if known else 0.0
-    if cadence == "varies":
-        recent = zip(days, amounts, strict=True)
-        monthly = sum(a for d, a in recent if (day - d).days < 90) / 3
+    # What a month costs comes from the amount shown, so the list and its total always agree.
+    # With no set rhythm that amount counts once a month. A single payment the user hasn't put
+    # an amount on counts for nothing yet.
+    monthly = amount * (known[3] if known else 1 if cadence == "varies" or choice.amount else 0)
+    if quiet:
+        monthly = 0
     due = date.fromisoformat(choice.due) if choice.due else None
     following = None
-    if known:
+    if known and not quiet:
         if due:
             following = _coming(due, known[0], day)
         elif last:
@@ -347,7 +356,7 @@ def _bill(
     elif due and due >= day:
         following = due
     steady = len(amounts) >= 3 and max(amounts[-4:-1]) - min(amounts[-4:-1]) < 0.01
-    rise = steady and choice.amount is None and amounts[-1] > amounts[-2] * 1.02
+    rise = steady and not quiet and choice.amount is None and amounts[-1] > amounts[-2] * 1.02
     return Recurring(
         merchant=merchant,
         category=category,
@@ -358,6 +367,7 @@ def _bill(
         next=following.isoformat() if following else None,
         was=cents(amounts[-2]) if rise else None,
         choice=choice,
+        quiet=quiet,
     )
 
 

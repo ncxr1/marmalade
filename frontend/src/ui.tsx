@@ -2,6 +2,8 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, KeyboardEvent as KeyPress, ReactNode, RefObject } from "react";
 
+import { shift, weeksOf } from "./calendar";
+import { isoDay, longDate, monthName } from "./format";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 
@@ -93,12 +95,14 @@ const TALLEST = 420;
 function Popup({
   anchor,
   align = "left",
+  fit = false,
   className = "",
   onClose,
   ...rest
 }: {
   anchor: RefObject<HTMLElement | null>;
   align?: "left" | "right";
+  fit?: boolean; // as wide as what is in it, not as what opened it
   onClose: (back: boolean) => void; // back: the keyboard goes back to what opened it
 } & ComponentProps<"div">) {
   const ref = useRef<HTMLDivElement>(null);
@@ -111,7 +115,7 @@ function Popup({
       const below = window.innerHeight - at.bottom - GAP - EDGE;
       const above = at.top - GAP - EDGE;
       const up = Math.min(box.scrollHeight, TALLEST) > below && above > below;
-      box.style.minWidth = `${at.width}px`;
+      if (!fit) box.style.minWidth = `${at.width}px`;
       box.style.maxHeight = `${Math.min(TALLEST, up ? above : below)}px`;
       const { offsetWidth: width, offsetHeight: height } = box;
       const left = align === "right" ? at.right - width : at.left;
@@ -144,7 +148,7 @@ function Popup({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape, true);
     };
-  }, [anchor, align]);
+  }, [anchor, align, fit]);
   return <div ref={ref} popover="manual" className={`popup ${className}`} {...rest} />;
 }
 
@@ -337,6 +341,130 @@ export function Select<T extends string | number>({
   );
 }
 
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const ARROWS: Record<string, { days?: number; months?: number }> = {
+  ArrowLeft: { days: -1 },
+  ArrowRight: { days: 1 },
+  ArrowUp: { days: -7 },
+  ArrowDown: { days: 7 },
+  PageUp: { months: -1 },
+  PageDown: { months: 1 },
+};
+
+/** A day chosen from a calendar. Arrows move by day and week, Page Up and Down by month. */
+export function DatePicker({
+  value,
+  label,
+  empty,
+  min,
+  onChange,
+}: {
+  value: string; // YYYY-MM-DD, or "" for none
+  label: string;
+  empty: string; // what having no day chosen is called
+  min: string; // the first day that can be chosen
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(min); // the day the keyboard is on, and so the month shown
+  const button = useRef<HTMLButtonElement>(null);
+  const days = useRef<HTMLDivElement>(null);
+  const follow = useRef(false); // whether the keyboard goes to that day
+
+  useEffect(() => {
+    if (open && follow.current) days.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  }, [open, at]);
+
+  const move = (to: string, focus: boolean) => {
+    follow.current = focus;
+    setAt(to < min ? min : to);
+  };
+  const pick = (day: string) => {
+    onChange(day);
+    setOpen(false);
+    button.current?.focus();
+  };
+  const shown = value ? longDate(value) : empty;
+  const today = isoDay(new Date());
+  return (
+    <div className="select">
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${label}: ${shown}`}
+        onClick={() => {
+          if (!open) move(value || min, true);
+          setOpen(!open);
+        }}
+      >
+        <span>{shown}</span>
+        <Icon name="calendar" size={16} />
+      </button>
+      {open && (
+        <Popup
+          anchor={button}
+          className="calendar"
+          fit
+          role="dialog"
+          aria-label={label}
+          onClose={(back) => {
+            setOpen(false);
+            if (back) button.current?.focus();
+          }}
+          // Keeps a label around it from opening or closing it again.
+          onClick={(event) => event.preventDefault()}
+        >
+          <header>
+            <IconButton
+              icon="left"
+              label="Previous month"
+              disabled={at.slice(0, 7) <= min.slice(0, 7)}
+              onClick={() => move(shift(at, { months: -1 }), false)}
+            />
+            <strong aria-live="polite">{monthName(at, "long")}</strong>
+            <IconButton icon="right" label="Next month" onClick={() => move(shift(at, { months: 1 }), false)} />
+          </header>
+          <div className="weekdays" aria-hidden="true">
+            {WEEKDAYS.map((name) => (
+              <span key={name}>{name}</span>
+            ))}
+          </div>
+          <div
+            className="days"
+            ref={days}
+            onKeyDown={(event) => {
+              if (!(event.key in ARROWS)) return;
+              event.preventDefault();
+              move(shift(at, ARROWS[event.key]), true);
+            }}
+          >
+            {weeksOf(at).map((day) => (
+              <button
+                key={day}
+                type="button"
+                className={day.slice(0, 7) === at.slice(0, 7) ? "" : "other"}
+                tabIndex={day === at ? 0 : -1}
+                aria-label={longDate(day)}
+                aria-pressed={day === value}
+                aria-current={day === today ? "date" : undefined}
+                disabled={day < min}
+                onClick={() => pick(day)}
+              >
+                {Number(day.slice(8))}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="menu-item" onClick={() => pick("")}>
+            {empty}
+          </button>
+        </Popup>
+      )}
+    </div>
+  );
+}
+
 export function SearchBox({
   value,
   label,
@@ -459,11 +587,15 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    // The browser starts on the first thing it can. That shouldn't be the button that closes it.
+    if (document.activeElement?.classList.contains("icon-button")) dialog.focus();
   }, []);
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       className={`dialog ${className}`}
       aria-label={title}
       onClose={onClose}

@@ -15,7 +15,9 @@ REPORT = """<?xml version="1.0" ?>
 <!DOCTYPE nvidia_smi_log SYSTEM "nvsmi_device_v12.dtd">
 <nvidia_smi_log><gpu>
   <product_name>Some Card</product_name>
-  <fb_memory_usage><total>6144 MiB</total><used>973 MiB</used></fb_memory_usage>
+  <fb_memory_usage>
+    <total>6144 MiB</total><used>973 MiB</used><free>4852 MiB</free>
+  </fb_memory_usage>
   <bar1_memory_usage><total>8192 MiB</total><used>5 MiB</used></bar1_memory_usage>
   <utilization><gpu_util>52 %</gpu_util></utilization>
   <processes>
@@ -49,20 +51,21 @@ def engine() -> Iterator[tuple[int, int]]:
 def test_the_graphics_card_report_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hardware.shutil, "which", lambda _: "nvidia-smi")
     monkeypatch.setattr(hardware.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=REPORT))
-    assert hardware.cards() == [hardware.Card("Some Card", 52, 973, 6144, {12: 4, 34: 956})]
+    assert hardware.cards() == [hardware.Card("Some Card", 52, 973, 6144, {12: 4, 34: 956}, 4852)]
 
 
 def test_an_engine_on_this_computer_is_measured(
     client: TestClient, engine: tuple[int, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pid, port = engine
-    card = hardware.Card("Some Card", 10, 800, 6144, {pid: 500, 1: 300})
+    card = hardware.Card("Some Card", 10, 800, 6144, {pid: 500, 1: 300}, 5000)
     monkeypatch.setattr(hardware, "cards", lambda: [card])
     monkeypatch.setattr(hardware, "ram", lambda: (6000, 16000))
     url = f"http://127.0.0.1:{port}/v1"
     settings.change({"engine_source": "external", "engine_url": url})
     reading = client.get("/api/hardware").json()
-    assert reading["ram"] == {"used": 10000, "total": 16000}
+    assert reading["ram"] == {"used": 10000, "free": 6000, "total": 16000}
+    assert reading["cards"][0]["free"] == 5000
     assert reading["cards"][0]["engine"] == 500
     assert reading["running"] and reading["engine_ram"] >= 60 and reading["away"] is None
 

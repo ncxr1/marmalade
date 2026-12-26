@@ -37,10 +37,13 @@ RULES: list[tuple[str, str]] = [
     (
         TRANSFER,
         r"\b(online|internal|account|acct|funds|mobile|web|ach|wire)? ?transfer\b|\bxfer\b|"
-        r"payment[ -]*(thank you|received)|thank you[ -]*payment|\bautopay\b|"
+        r"payment[ -]*(thank you|received)|thank you[ -]*payment|"
+        # Autopay is only a way of paying: it is a transfer when a card or loan is being paid.
+        r"\b(card|crd|bank|loan|lending|credit|financ(e|ial))\b.*\bauto ?pay\b|"
+        r"\bauto ?pay\b.*\b(card|crd|bank|loan|lending|credit|financ(e|ial))\b|"
         r"\b(credit card|card|crd|epay|e-payment) (pmt|pymt|payment)\b|"
         r"\b(chase|amex|american express|citi|capital one|discover|barclays?)\b.*\b(pmt|pymt|epay|"
-        r"payment|autopay)\b|\bpayment to .*(card|visa|mastercard)\b",
+        r"payment|auto ?pay)\b|\bpayment to .*(card|visa|mastercard)\b",
     ),
     ("Taxes", r"\birs\b|\btax(es)? (pmt|pymt|payment)\b|usataxpymt|franchise tax|dept of revenue"),
     (
@@ -63,14 +66,16 @@ RULES: list[tuple[str, str]] = [
         "Utilities",
         r"\b(electric|power|energy|water|sewer|utilit(y|ies)|gas co|natural gas|comcast|xfinity|"
         r"spectrum|verizon|t-?mobile|at&?t|internet|broadband|cox comm|pg&?e|con ?ed|duke energy|"
-        r"mint mobile|google fi|waste)\b",
+        r"mint mobile|google fi|visible|cricket wireless|boost mobile|us mobile|tracfone|"
+        r"total wireless|simple mobile|straight talk|consumer cellular|waste)\b",
     ),
     (
         "Subscriptions",
         r"\b(netflix|spotify|hulu|disney\+?|hbo|max\.com|paramount|youtube premium|apple\.com/bill|"
         r"itunes|icloud|audible|patreon|substack|adobe|dropbox|openai|chatgpt|anthropic|claude|"
-        r"github|google (one|storage)|microsoft\*?|nytimes|new york times|amazon prime|prime video|"
-        r"peacock|crunchyroll|notion|1password|nordvpn|gym|planet fitness|membership)\b",
+        r"github|uber[ *]*one|google (one|storage)|microsoft\*?|nytimes|new york times|"
+        r"amazon prime|prime video|peacock|crunchyroll|notion|1password|nordvpn|gym|"
+        r"planet fitness|membership)\b",
     ),
     (
         "Groceries",
@@ -81,7 +86,8 @@ RULES: list[tuple[str, str]] = [
     (
         "Dining",
         r"\b(restaurant|cafe|coffee|starbucks|dunkin|mcdonald'?s?|chipotle|subway|pizza|burger|"
-        r"taco|sushi|grill|kitchen|bakery|bar|pub|brewery|diner|deli|doordash|uber ?eats|grubhub|"
+        r"taco|sushi|grill|kitchen|bakery|bar|pub|brewery|diner|deli|doordash|uber[ *]*eats|"
+        r"grubhub|"
         r"wendy'?s|chick-?fil-?a|panera|panda express|kfc|domino'?s|popeyes|five guys|sweetgreen|"
         r"ramen|bbq|bistro|eatery|tst)\b",
     ),
@@ -128,6 +134,7 @@ RULES: list[tuple[str, str]] = [
     ),
 ]
 COMPILED = [(category, re.compile(pattern, re.IGNORECASE)) for category, pattern in RULES]
+AUTOPAY = re.compile(r"\bauto ?pay\b", re.IGNORECASE)
 
 INCOME_WORDS = re.compile(
     r"payroll|salary|direct dep|\bdir dep\b|paycheck|\bdividend|interest (paid|earned|payment)|"
@@ -137,7 +144,8 @@ INCOME_WORDS = re.compile(
 
 NOISE = re.compile(
     r"^(pos|debit|purchase|checkcard|check card|recurring|ach|visa|dbt|crd|card purchase|"
-    r"withdrawal|payment to|web|ppd|authorized on|external|electronic)\b[ :\-]*",
+    r"withdrawal|payment to|web|ppd|authorized on|external|electronic|"
+    r"apl ?pay|apple pay|gpay|google pay)\b[ :\-]*",
     re.IGNORECASE,
 )
 PROCESSORS = re.compile(r"^(sq|tst|sp|py|paypal|pp|zelle|venmo|ic|dd)\s*\*+\s*", re.I)
@@ -167,6 +175,8 @@ def categorize(description: str, amount: float, account_kind: str) -> str:
     """A first guess at the category. Rules the user makes come before this."""
     if amount > 0 and account_kind not in ("credit", "loan") and INCOME_WORDS.search(description):
         return INCOME
+    if amount > 0 and account_kind in ("credit", "loan") and AUTOPAY.search(description):
+        return TRANSFER  # the card or loan being paid off
     for category, pattern in COMPILED:
         if pattern.search(description):
             return category  # money back from a shop lowers what was spent there

@@ -3,19 +3,25 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   changeConversation,
+  changeProject,
   changeSettings,
+  createProject,
   deleteConversation,
+  deleteProject,
   getEngine,
   getMoney,
   getSettings,
   listConversations,
+  listProjects,
 } from "./api";
-import type { Conversation, Engine, Everything, Mode, MoneyOverview, Settings } from "./api";
+import type { Conversation, Engine, Everything, Mode, MoneyOverview, Project, Settings } from "./api";
 import { Chat } from "./Chat";
+import { Icon } from "./icons";
 import { ModelMenu } from "./ModelMenu";
 import { MoneyPage } from "./MoneyPage";
 import { PortfolioPage } from "./PortfolioPage";
 import { Hidden } from "./privacy";
+import { ProjectPage } from "./ProjectPage";
 import { useRoute } from "./route";
 import type { Route } from "./route";
 import { SettingsContext } from "./settingsContext";
@@ -96,6 +102,7 @@ function useSettingsStore(open: (section: Section) => void): SettingsStore {
 export function App() {
   const [route, setRoute] = useRoute();
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [projects, setProjects] = useState<Project[] | null>(null);
   const [section, setSection] = useState<Section | null>(null);
   const [sidebar, setSidebar] = useState(() => !narrow());
   const [assistant, setAssistant] = useState(() => !narrow());
@@ -107,6 +114,10 @@ export function App() {
 
   const refreshChats = useCallback(
     () => listConversations().then(setConversations).catch((error: Error) => setProblem(error.message)),
+    [],
+  );
+  const refreshProjects = useCallback(
+    () => listProjects().then(setProjects).catch((error: Error) => setProblem(error.message)),
     [],
   );
   const refreshMoney = useCallback(
@@ -131,8 +142,9 @@ export function App() {
 
   useEffect(() => {
     void refreshChats();
+    void refreshProjects();
     onChatChanged(() => void refreshChats());
-  }, [refreshChats]);
+  }, [refreshChats, refreshProjects]);
   // The daily sync may have run since the page was last open, and prices may have moved.
   const market = settings?.market_data;
   useEffect(() => {
@@ -170,6 +182,7 @@ export function App() {
   }, [setRoute]);
 
   const open = route.page === "chat" ? conversations.find((c) => c.id === route.id) : undefined;
+  const project = projects?.find((p) => p.id === (route.page === "project" ? route.id : open?.project_id));
   const mode = open?.mode ?? newMode ?? settings?.default_mode ?? "chat";
   const created = (id: string) => {
     void refreshChats();
@@ -191,11 +204,18 @@ export function App() {
             <>
               <Sidebar
                 conversations={conversations}
+                projects={projects ?? []}
                 route={route}
                 onRoute={go}
                 onHide={() => setSidebar(false)}
                 onSettings={() => setSection("general")}
                 onRename={(id, title) => void changeConversation(id, { title }).then(refreshChats)}
+                onMove={(id, project_id) => void changeConversation(id, { project_id }).then(refreshChats)}
+                onNewProject={async (name) => {
+                  const made = await createProject(name);
+                  await refreshProjects();
+                  go({ page: "project", id: made.id });
+                }}
                 onDelete={(id) =>
                   void deleteConversation(id).then(() => {
                     forget(id);
@@ -215,6 +235,12 @@ export function App() {
               <>
                 <header className="topbar">
                   <ModelMenu />
+                  {project && (
+                    <button type="button" className="in-project" onClick={() => go({ page: "project", id: project.id })}>
+                      <Icon name="folder" size={16} />
+                      <span>{project.name}</span>
+                    </button>
+                  )}
                 </header>
                 <Chat
                   key={route.id ?? "new"}
@@ -229,6 +255,28 @@ export function App() {
                   onCreated={created}
                 />
               </>
+            )}
+            {route.page === "project" && projects && (
+              <ProjectPage
+                key={route.id}
+                project={project}
+                chats={conversations.filter((chat) => chat.project_id === route.id)}
+                mode={mode}
+                onMode={setNewMode}
+                onCreated={created}
+                onOpen={(id) => go({ page: "chat", id })}
+                onChange={async (change) => {
+                  await changeProject(route.id, change);
+                  await refreshProjects();
+                }}
+                onDelete={() =>
+                  void deleteProject(route.id).then(() => {
+                    go({ page: "chat", id: null });
+                    void refreshProjects();
+                    void refreshChats();
+                  })
+                }
+              />
             )}
             {route.page === "money" && (
               <MoneyPage data={money} problem={problem} onChanged={moneyChanged} {...pageProps} />

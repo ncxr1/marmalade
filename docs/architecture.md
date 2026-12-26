@@ -10,7 +10,8 @@ flowchart LR
     API --> TOOLS["Finance tools<br/>read-only SQL, charts, calculator"]
     TOOLS --> DB
     API -.->|"if connected"| SF["SimpleFIN"]
-    API -.->|"if turned on"| YF["Yahoo Finance"]
+    API -.->|"if turned on"| YF["Market data<br/>Yahoo Finance first"]
+    API -.->|"if turned on"| WEB["Web search"]
     API -.->|"if turned on"| TR["Time Regulator"]
 ```
 
@@ -45,13 +46,14 @@ Unless you choose an online model, everything runs on your machine. The backend 
 - **One source for every number.** The pages and the tools call the same code, so an answer can't disagree with the screen.
 - **Settings know about each other.** One plan is worked out from the settings, the model and the memory. The engine, the chat and the notes in Settings all follow it.
 - **Generated code runs sealed off.** The Python tool runs under bubblewrap with no files, no network and tight limits. Without bubblewrap it isn't offered.
+- **The app never opens web pages itself.** The search service does, and only addresses you wrote or a search returned.
 - **Local checks, no CI for now.** `./check` runs every lint, type check and test on your machine.
 
 ## Where things live
 
 | Path | What's there |
 | --- | --- |
-| `backend/marmalade/` | The FastAPI app: chat, engine, settings, tools |
+| `backend/marmalade/` | The FastAPI app: chat, projects, engine, settings, tools, web search |
 | `backend/marmalade/money/` | SimpleFIN, accounts, spending, portfolio and market data |
 | `backend/tests/` | Python tests |
 | `frontend/src/` | The React app and its tests |
