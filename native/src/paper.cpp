@@ -13,7 +13,9 @@
 #include <QTextDocument>
 #include <QTextTable>
 #include <QUrl>
+#include <algorithm>
 #include <cmath>
+#include <numeric>
 
 #include "format.h"
 #include "markdown.h"
@@ -135,12 +137,26 @@ QString strip(const QList<md::Fact> &facts)
     return out + u"</table>"_s;
 }
 
-QString body(const md::Blocks &blocks)
+QString drawn(const QList<Chart> &charts, int which)
+{
+    return u"<h4 style=\"font-size:12px;margin-top:8px;margin-bottom:4px\">%1</h4>"_s.arg(charts[which].title.toHtmlEscaped()) + mark(which);
+}
+
+/// Charts that the text has a place for stand there, and are taken off the list of those still to place.
+QString body(const md::Blocks &blocks, const QList<Chart> &charts, QList<int> &left)
 {
     QString out;
     for (const md::Block &block : blocks) {
         const QList<md::Fact> facts = block.kind == md::Block::Paragraph ? md::facts(block.text) : QList<md::Fact>{};
-        out += block.kind == md::Block::Table ? table(block) : !facts.isEmpty() ? strip(facts) : md::html({block}, LOOK);
+        if (block.kind == md::Block::Chart) {
+            const auto one = std::ranges::find_if(left, [&](int n) { return !charts[n].title.compare(block.text, Qt::CaseInsensitive); });
+            if (one != left.end()) {
+                out += drawn(charts, *one);
+                left.erase(one);
+            }
+        } else {
+            out += block.kind == md::Block::Table ? table(block) : !facts.isEmpty() ? strip(facts) : md::html({block}, LOOK);
+        }
     }
     return out;
 }
@@ -189,17 +205,19 @@ QString Paper::save(const QString &path) const
     QString html = mark(-1) + u"<h1 style=\"font-size:24px;margin-top:0;margin-bottom:%2px\">%1</h1>"_s.arg(name.toHtmlEscaped()).arg(read.subtitle.isEmpty() ? 12 : 3);
     if (!read.subtitle.isEmpty())
         html += u"<p style=\"font-size:14px;color:%1;margin-top:0;margin-bottom:12px\">%2</p>"_s.arg(DIM, read.subtitle.toHtmlEscaped());
-    if (read.report)
-        html += body(read.lead);
-    for (int i = 0; i < charts.size(); ++i)
-        html += u"<h4 style=\"font-size:12px;margin-top:8px;margin-bottom:4px\">%1</h4>"_s.arg(charts[i].title.toHtmlEscaped()) + mark(i);
-    if (!read.report)
-        html += body(read.lead);
+    QList<int> left(charts.size());
+    std::iota(left.begin(), left.end(), 0);
+    const QString lead = body(read.lead, charts, left);
+    QString sections;
     for (const md::Section &section : read.sections) {
         const QString number = section.number.isEmpty() ? QString() : u"<span style=\"color:%1\">%2</span>&nbsp;&nbsp;"_s.arg(BRAND, section.number);
-        html += u"<h2 style=\"font-size:18px;margin-top:26px;margin-bottom:8px\">%1%2</h2>"_s.arg(number, section.title.toHtmlEscaped());
-        html += body(section.blocks);
+        sections += u"<h2 style=\"font-size:18px;margin-top:26px;margin-bottom:8px\">%1%2</h2>"_s.arg(number, section.title.toHtmlEscaped())
+            + body(section.blocks, charts, left);
     }
+    QString rest;
+    for (const int which : left)
+        rest += drawn(charts, which);
+    html += (read.report ? lead + rest : rest + lead) + sections;
     if (const QList<md::Link> links = md::links(content); !links.isEmpty()) {
         html += u"<h2 style=\"font-size:18px;margin-top:26px;margin-bottom:8px\">Sources</h2>"_s;
         for (const md::Link &link : links)

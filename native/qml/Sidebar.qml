@@ -37,14 +37,6 @@ Rectangle {
         interval: 150
         onTriggered: sidebar.look()
     }
-    Confirm {
-        id: removing
-        property var chat: ({ id: "", title: "" })
-        title: "Delete this chat?"
-        text: `"${chat.title}" will be gone for good.`
-        action: "Delete"
-        onConfirmed: Store.remove(chat.id)
-    }
 
     Item {
         id: header
@@ -90,7 +82,7 @@ Rectangle {
             onClicked: Store.go("")
         }
         SideRow {
-            visible: !sidebar.searching
+            visible: !wide.visible
             text: "Search chats"
             glyph: "search"
             onClicked: {
@@ -98,12 +90,15 @@ Rectangle {
                 search.forceActiveFocus();
             }
         }
-        Rectangle {
-            visible: sidebar.searching
-            width: parent.width
+        Rectangle { // opens out from the icon
+            id: wide
+            visible: sidebar.searching || width > 36
+            width: sidebar.searching ? parent.width : 36
             height: 36
             radius: 9
             color: Theme.hover
+            clip: true
+            Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 10
@@ -112,7 +107,7 @@ Rectangle {
             TextField {
                 id: search
                 x: 32
-                width: parent.width - 66
+                width: top.width - 66
                 height: parent.height
                 color: Theme.text
                 placeholderText: "Search chats"
@@ -125,6 +120,7 @@ Rectangle {
             }
             IconButton {
                 id: close
+                opacity: Math.max(0, Math.min(1, (wide.width - 120) / 60)) // not over the icon
                 anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 2 }
                 glyph: "close"
                 size: 14
@@ -202,10 +198,6 @@ Rectangle {
                             chat: modelData
                             x: 18
                             width: list.width - 18
-                            onRemoving: {
-                                removing.chat = modelData;
-                                removing.open();
-                            }
                         }
                     }
                 }
@@ -261,10 +253,6 @@ Rectangle {
                     }
                     ChatRow {
                         chat: entry.modelData
-                        onRemoving: {
-                            removing.chat = entry.modelData;
-                            removing.open();
-                        }
                     }
                 }
             }

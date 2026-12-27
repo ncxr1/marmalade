@@ -7,23 +7,61 @@ AbstractButton {
 
     property bool primary: false
     property bool danger: false
+    property bool working: false // turns into a circle until it is done
+    property bool hold: false // has to be held down
+    readonly property color ink: danger && !hold ? "#ffffff" : danger ? Theme.bad : primary ? Theme.actionInk : Theme.text
+    signal held
 
     implicitHeight: 34
     leftPadding: 16
     rightPadding: 16
     hoverEnabled: true
-    opacity: !enabled ? 0.45 : hovered && (primary || danger) ? 0.85 : 1
-    background: Rectangle {
-        radius: 17
-        color: button.danger ? "#c42b2c" : button.primary ? Theme.action : button.hovered ? Theme.soft : "transparent"
-        border.color: button.visualFocus ? Theme.series[0] : Theme.strong
-        border.width: button.visualFocus ? 2 : button.primary || button.danger ? 0 : 1
+    enabled: !working
+    opacity: !enabled && !working ? 0.45 : hovered && (primary || danger) ? 0.85 : 1
+    background: Item {
+        Rectangle {
+            anchors.centerIn: parent
+            width: button.working ? 34 : parent.width
+            height: parent.height
+            radius: 17
+            color: button.danger && !button.hold ? "#c42b2c" : button.primary ? Theme.action : button.hovered ? Theme.soft : "transparent"
+            border.color: button.visualFocus ? Theme.series[0] : button.hold ? Theme.bad : Theme.strong
+            border.width: button.visualFocus ? 2 : button.primary || button.danger && !button.hold ? 0 : 1
+            Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+        }
+        Hold {
+            target: button
+            on: button.hold
+            radius: 17
+            onDone: button.held()
+        }
     }
-    contentItem: Text {
-        text: button.text
-        color: button.danger ? "#ffffff" : button.primary ? Theme.onAction : Theme.text
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
+    contentItem: Item {
+        implicitWidth: words.implicitWidth
+        implicitHeight: words.implicitHeight
+        Text {
+            id: words
+            anchors.centerIn: parent
+            text: button.text
+            color: button.ink
+            opacity: button.working ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+        }
+        Icon {
+            anchors.centerIn: parent
+            name: "arc"
+            color: button.ink
+            opacity: button.working ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+            RotationAnimation on rotation {
+                running: button.working
+                loops: Animation.Infinite
+                from: 0
+                to: 360
+                duration: 800
+            }
+        }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
 }

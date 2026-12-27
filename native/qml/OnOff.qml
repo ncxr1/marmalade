@@ -22,14 +22,18 @@ AbstractButton {
         Behavior on color { ColorAnimation { duration: 120 } }
     }
     contentItem: Item {
-        Rectangle {
+        Rectangle { // stretches on the way over, and while it is pressed
+            property real way: button.on ? 1 : 0
+            property real press: button.pressed ? 4 : 0
+            readonly property real stretch: press + 9 * Math.sin(Math.PI * way)
             anchors.verticalCenter: parent.verticalCenter
-            x: button.on ? 19 : 3
-            width: 18
-            height: 18
-            radius: 9
+            x: 3 + way * (34 - width)
+            width: 18 + stretch
+            height: 18 - stretch * 0.35
+            radius: height / 2
             color: "#ffffff"
-            Behavior on x { NumberAnimation { duration: 120 } }
+            Behavior on way { NumberAnimation { duration: 240; easing.type: Easing.InOutQuad } }
+            Behavior on press { NumberAnimation { duration: 100 } }
         }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }

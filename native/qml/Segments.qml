@@ -16,6 +16,12 @@ Rectangle {
     radius: 17
     color: Theme.soft
 
+    Glide {
+        id: mark
+        radius: 14
+        color: Theme.dark ? "#454545" : "#ffffff"
+        border.color: Theme.line
+    }
     Row {
         id: row
         x: 3
@@ -26,6 +32,8 @@ Rectangle {
                 id: one
                 required property var modelData
                 readonly property bool on: modelData[0] === segments.value
+                onOnChanged: if (on) mark.under = one
+                Component.onCompleted: if (on) mark.under = one
                 height: 28
                 leftPadding: segments.tight ? 8 : 13
                 rightPadding: leftPadding
@@ -34,8 +42,8 @@ Rectangle {
                 onClicked: if (!on) segments.chosen(modelData[0])
                 background: Rectangle {
                     radius: 14
-                    color: one.on ? Theme.dark ? "#454545" : "#ffffff" : "transparent"
-                    border.color: one.visualFocus ? Theme.series[0] : one.on ? Theme.line : "transparent"
+                    color: "transparent"
+                    border.color: one.visualFocus ? Theme.series[0] : "transparent"
                 }
                 contentItem: Text {
                     text: one.text

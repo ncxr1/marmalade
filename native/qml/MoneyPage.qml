@@ -15,14 +15,15 @@ PageFrame {
     property string problem: ""
 
     title: "Money"
+    waiting: !data && !Store.moneyProblem
     place: "money"
     greeting: "Ask about your money"
     ideas: ["How is this month going compared to last month?", "Where could I cut back?", "Chart my dining and groceries by month",
         "Which subscriptions do I pay for?"]
     actions: PillButton {
         visible: page.link?.kind === "simplefin"
-        enabled: !page.syncing
-        text: page.syncing ? "Syncing" : page.link?.last_sync ? `Synced ${Store.ago(page.link.last_sync)}` : "Sync now"
+        working: page.syncing
+        text: page.link?.last_sync ? `Synced ${Store.ago(page.link.last_sync)}` : "Sync now"
         onClicked: {
             page.syncing = true;
             Client.call("POST", "/api/money/sync", null, failed => {
@@ -44,11 +45,6 @@ PageFrame {
         text: Store.moneyProblem || page.problem || page.link?.last_error || ""
         color: Theme.bad
         wrapMode: Text.Wrap
-    }
-    Text {
-        visible: !page.data && !Store.moneyProblem
-        text: "Loading"
-        color: Theme.dim
     }
     ConnectBank {
         visible: page.data !== null && !page.filled

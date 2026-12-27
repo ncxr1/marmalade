@@ -166,7 +166,11 @@ Item {
                 visible: page.space !== null
                 mode: Store.openMode
                 onModeChosen: mode => Store.setMode(mode)
-                onSent: text => Store.send("", text, { mode: Store.openMode, place: "", project_id: Store.spaceId }, id => Store.go(id))
+                onResearchChosen: on => research = on
+                onSent: text => {
+                    Store.send("", text, { mode: Store.openMode, place: "", project_id: Store.spaceId, research }, id => Store.go(id));
+                    research = false;
+                }
             }
             Flow {
                 width: parent.width

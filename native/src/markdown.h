@@ -17,9 +17,9 @@ struct Item {
 };
 
 struct Block {
-    enum Kind { Heading, Code, Table, Rule, Quote, List, Paragraph };
+    enum Kind { Heading, Code, Table, Rule, Quote, List, Chart, Paragraph };
     Kind kind = Paragraph;
-    QString text;
+    QString text; // of a chart, its title
     int level = 0; // of a heading
     QStringList head;
     QList<QStringList> rows;

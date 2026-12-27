@@ -11,7 +11,6 @@ Sheet {
     property string kind: "loan"
     property bool owed: false
     property bool away: false // hidden
-    property bool sure: false
     property string problem: ""
     readonly property bool debt: kind === "credit" || kind === "loan"
     readonly property bool byHand: account ? account.by_hand : true
@@ -24,7 +23,6 @@ Sheet {
         kind = one?.kind ?? "loan";
         owed = one?.owed ?? false;
         away = one?.hidden ?? false;
-        sure = false;
         problem = "";
         name.text = one?.name ?? "";
         balance.text = one ? String(shown) : "";
@@ -149,12 +147,13 @@ Sheet {
     Item {
         width: parent.width
         height: 38
-        TextButton {
+        PillButton {
             visible: sheet.account !== null && sheet.byHand
             anchors.verticalCenter: parent.verticalCenter
-            text: sheet.sure ? "Yes, delete it" : "Delete account"
-            color: Theme.bad
-            onClicked: sheet.sure ? Client.call("DELETE", `/api/money/accounts/${sheet.account.id}`, null, sheet.done) : sheet.sure = true
+            text: "Hold to delete"
+            danger: true
+            hold: true
+            onHeld: Client.call("DELETE", `/api/money/accounts/${sheet.account.id}`, null, sheet.done)
         }
         Row {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }

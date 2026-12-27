@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 
-// The parts of an answer: text, tables and lines of key figures.
+// The parts of an answer: text, tables, charts and lines of key figures.
 Column {
     id: prose
 
     property var parts: []
+    property var charts: [] // that the text may have a place for
 
     spacing: 12
 
@@ -16,7 +17,9 @@ Column {
             required property int index
             readonly property var part: prose.parts[index] ?? ({ kind: "" })
             width: prose.width
-            sourceComponent: part.kind === "text" ? words : part.kind === "table" ? table : part.kind === "facts" ? facts : null
+            sourceComponent: part.kind === "text" ? words : part.kind === "table" ? table : part.kind === "facts" ? facts
+                : part.kind === "chart" && view ? chart : null
+            readonly property var view: part.kind === "chart" ? prose.charts.find(c => c.title.toLowerCase() === part.title.toLowerCase()) : null
 
             Component {
                 id: words
@@ -44,6 +47,13 @@ Column {
                     rows: slot.part.rows ?? []
                     numeric: slot.part.right ?? []
                     bottomPadding: 8
+                }
+            }
+            Component {
+                id: chart
+                ChartView {
+                    width: slot.width
+                    view: slot.view
                 }
             }
             Component {

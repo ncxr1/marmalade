@@ -47,6 +47,11 @@ Popup {
                 height: parent.height
                 color: parent.color
             }
+            Glide {
+                id: mark
+                radius: 9
+                color: Theme.hover
+            }
             Column {
                 anchors { fill: parent; margins: 10 }
                 spacing: 2
@@ -59,10 +64,14 @@ Popup {
                 Repeater {
                     model: dialog.sections
                     SideRow {
+                        id: name
                         required property var modelData
                         text: modelData[1]
                         glyph: modelData[2]
+                        marked: false
                         active: Store.section === modelData[0]
+                        onActiveChanged: if (active) mark.under = name
+                        Component.onCompleted: if (active) mark.under = name
                         onClicked: Store.section = modelData[0]
                     }
                 }
@@ -359,7 +368,7 @@ Popup {
             property var reading: null
             property string problem: ""
             readonly property var plan: dialog.settings.engine_source === "managed" ? dialog.all.plan : null
-            readonly property real onCards: reading ? reading.cards.reduce((sum, card) => sum + card.engine, 0) : 0
+            readonly property real ofEngine: reading ? reading.cards.reduce((sum, card) => sum + card.engine, 0) : 0
             function inUse(a) { return `${Store.gigabytes(a.used)} of ${Store.gigabytes(a.total)} in use, ${Store.gigabytes(a.free)} free`; }
             Timer {
                 interval: 2000
@@ -417,7 +426,7 @@ Popup {
                 visible: machine.reading !== null
                 title: "Model engine"
                 text: machine.reading?.away ? `Your model runs with ${machine.reading.away}, so it uses none of this computer's memory.`
-                    : machine.reading?.running ? `Using ${Store.gigabytes(machine.reading.engine_ram)} of memory${machine.onCards ? ` and ${Store.gigabytes(machine.onCards)} of graphics memory` : ""}.`
+                    : machine.reading?.running ? `Using ${Store.gigabytes(machine.reading.engine_ram)} of memory${machine.ofEngine ? ` and ${Store.gigabytes(machine.ofEngine)} of graphics memory` : ""}.`
                     : "Not running."
             }
             SettingRow {

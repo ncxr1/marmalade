@@ -23,11 +23,11 @@ AbstractButton {
     onClicked: {
         const [year, at] = (value || today).split("-").map(Number);
         month = new Date(year, at - 1, 1);
-        menu.opened ? menu.close() : menu.open();
+        menu.toggle();
     }
     background: Rectangle {
         radius: 17
-        color: picker.hovered || menu.opened ? Theme.soft : "transparent"
+        color: picker.hovered || menu.visible ? Theme.soft : "transparent"
         border.color: picker.visualFocus ? Theme.series[0] : Theme.strong
     }
     contentItem: Item {
@@ -46,17 +46,10 @@ AbstractButton {
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-    Popup {
+    Drop {
         id: menu
-        y: picker.height + 4
         width: 276
         padding: 12
-        margins: 8
-        background: Rectangle {
-            radius: 14
-            color: Theme.raised
-            border.color: Theme.line
-        }
         contentItem: Column {
             spacing: 6
             Item {
@@ -119,7 +112,7 @@ AbstractButton {
                         }
                         contentItem: Text {
                             text: day.text
-                            color: day.on ? Theme.onAction : Theme.text
+                            color: day.on ? Theme.actionInk : Theme.text
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }

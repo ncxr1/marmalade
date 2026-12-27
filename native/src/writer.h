@@ -16,6 +16,8 @@ public:
     /// An answer as parts to show: text as HTML, tables, and lines of facts.
     Q_INVOKABLE QVariantMap read(const QString &text, bool live, const QVariantMap &colors) const;
     Q_INVOKABLE bool hasTable(const QString &text) const;
+    /// The titles of the charts that the text has a place for, in small letters.
+    Q_INVOKABLE QStringList charts(const QString &text) const;
     /// How wide each column of a table should be to fill the width without cutting anything.
     Q_INVOKABLE QVariantList columns(const QStringList &head, const QVariantList &rows, const QVariantList &right, double width,
                                      int size) const;

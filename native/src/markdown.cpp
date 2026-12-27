@@ -19,6 +19,7 @@ const Re BULLET(uR"(^\s*[-*•]\s+(.*)$)"_s);
 const Re NUMBER(uR"(^\s*(\d+)[.)]\s+(.*)$)"_s);
 const Re QUOTE(uR"(^\s*>\s?(.*)$)"_s);
 const Re RULE(uR"(^\s*(-{3,}|\*{3,}|_{3,})\s*$)"_s);
+const Re CHART(uR"(^\s*\[chart:\s*(.+?)\s*\]\s*$)"_s, Re::CaseInsensitiveOption);
 const Re DIVIDER(uR"(^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$)"_s);
 const Re FIGURE(uR"(^[~≈<>]?\s?[-−+]?\s?[$€£]?\d[\d,.]*\s?(%|×|x|[KMBTkmbt]n?|pp|bps?)?$)"_s);
 const Re NUMBERED(uR"(^(\d+)[.)]\s+(.*)$)"_s);
@@ -134,6 +135,10 @@ Blocks parse(const QString &source)
         } else if (has(RULE, line)) {
             block.kind = Block::Rule;
             ++i;
+        } else if (const auto chart = CHART.match(line); chart.hasMatch()) {
+            block.kind = Block::Chart;
+            block.text = chart.captured(1);
+            ++i;
         } else if (has(QUOTE, line)) {
             QStringList quote;
             for (; i < lines.size() && has(QUOTE, lines[i]); ++i)
@@ -162,7 +167,7 @@ Blocks parse(const QString &source)
         } else {
             QStringList text{line};
             for (++i; i < lines.size() && !lines[i].trimmed().isEmpty() && !has(HEADING, lines[i]) && !has(QUOTE, lines[i])
-                 && !has(BULLET, lines[i]) && !has(NUMBER, lines[i]) && !startsTable(lines, i) && !fence(i);
+                 && !has(BULLET, lines[i]) && !has(NUMBER, lines[i]) && !startsTable(lines, i) && !fence(i) && !has(CHART, lines[i]);
                  ++i)
                 text << lines[i];
             block.text = text.join(u'\n');
@@ -176,7 +181,8 @@ Document read(const QString &source, bool live)
 {
     constexpr int SEVERAL = 4;
     Document out;
-    out.lead = parse(live ? closeBold(source) : source);
+    static const Re placing(uR"((^|\n)\s*\[(c|ch|cha|char|chart|chart:[^\]\n]*)?$)"_s);
+    out.lead = parse(live ? closeBold(QString(source).remove(placing)) : source);
     QMap<int, int> levels; // how many headings of each level
     QMap<int, int> numbered;
     for (const Block &block : out.lead) {
@@ -331,7 +337,8 @@ QString html(const Blocks &blocks, const Look &look)
             out += u"</%1>"_s.arg(tag);
             break;
         }
-        case Block::Table: // drawn on its own
+        case Block::Table: // drawn on their own
+        case Block::Chart:
             break;
         case Block::Paragraph:
             out += u"<p style=\"%1\">%2</p>"_s.arg(space, inlineHtml(block.text, look));

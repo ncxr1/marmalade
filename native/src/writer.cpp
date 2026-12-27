@@ -46,6 +46,9 @@ QVariantList parts(const md::Blocks &blocks, const md::Look &look)
             for (const bool one : block.right)
                 right << one;
             out << QVariantMap{{u"kind"_s, u"table"_s}, {u"head"_s, head}, {u"rows"_s, rows}, {u"right"_s, right}};
+        } else if (block.kind == md::Block::Chart) {
+            flush();
+            out << QVariantMap{{u"kind"_s, u"chart"_s}, {u"title"_s, block.text}};
         } else if (!facts.isEmpty()) {
             flush();
             QVariantList items;
@@ -92,6 +95,16 @@ QVariantMap Writer::read(const QString &text, bool live, const QVariantMap &colo
 bool Writer::hasTable(const QString &text) const
 {
     return std::ranges::any_of(md::parse(text), [](const md::Block &block) { return block.kind == md::Block::Table; });
+}
+
+QStringList Writer::charts(const QString &text) const
+{
+    QStringList out;
+    for (const md::Block &block : md::parse(text)) {
+        if (block.kind == md::Block::Chart)
+            out << block.text.toLower();
+    }
+    return out;
 }
 
 QVariantList Writer::columns(const QStringList &head, const QVariantList &rows, const QVariantList &right, double width, int size) const

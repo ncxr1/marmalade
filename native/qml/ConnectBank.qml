@@ -62,8 +62,9 @@ Column {
         }
         PillButton {
             id: join
-            text: connect.busy ? "Connecting" : "Connect"
+            text: "Connect"
             primary: true
+            working: connect.busy
             enabled: !connect.busy && token.text.trim() !== ""
             onClicked: if (enabled) connect.run("/api/money/connect", { token: token.text.trim() })
         }

@@ -146,6 +146,49 @@ private slots:
         run(u"Store.go('')"_s);
     }
 
+    void research()
+    {
+        m_server.answers[u"POST /api/conversations"_s] = json("{'id':'c3','title':'R','mode':'chat','research':true,'project_id':null,'updated_at':'2026-01-02T10:00:00Z'}");
+        m_server.answers[u"PATCH /api/conversations/c3"_s] = json("{}");
+        m_server.stream = "event: step\ndata: {\"id\": \"call1\", \"name\": \"research\", \"label\": \"Researching\"}\n\n"
+                          "event: step\ndata: {\"id\": \"call1\", \"name\": \"research\", \"label\": \"Researching\", \"ok\": null, \"parts\": ["
+                          "{\"label\": \"One?\", \"ok\": null, \"result\": \"\", \"steps\": []}, {\"label\": \"Two?\", \"ok\": null, \"result\": \"\", \"steps\": []}]}\n\n"
+                          "event: status\ndata: {\"text\": \"Researching\"}\n\n"
+                          "event: part\ndata: {\"id\": \"call1\", \"part\": 1, \"step\": {\"id\": \"call1\", \"name\": \"read_page\", \"label\": \"Reading a.example\"}}\n\n"
+                          "event: part\ndata: {\"id\": \"call1\", \"part\": 1, \"step\": {\"id\": \"call1\", \"name\": \"read_page\", \"label\": \"Reading a.example\", "
+                          "\"args\": {\"url\": \"https://a.example\"}, \"ok\": true, \"result\": \"x\", \"view\": {\"type\": \"chart\", \"chart\": \"line\", "
+                          "\"title\": \"Sales\", \"unit\": \"money\", \"labels\": [\"2026-01-01\", \"2026-01-02\"], \"series\": [{\"name\": \"S\", \"values\": [1, 2]}]}}}\n\n"
+                          "event: part\ndata: {\"id\": \"call1\", \"part\": 1, \"ok\": true, \"result\": \"It grew.\", \"missing\": []}\n\n";
+        m_server.hold = true;
+        run(u"Store.go('')"_s);
+        QVERIFY(!run(u"research"_s, u"Composer"_s).toBool());
+        run(u"researchChosen(true)"_s, u"Composer"_s);
+        QVERIFY(run(u"research"_s, u"Composer"_s).toBool());
+        run(u"send('Look into it')"_s, u"Chat"_s);
+        QTRY_COMPARE(text(u"Store.thread.reply?.steps[0]?.parts?.[1].result ?? ''"_s), u"It grew."_s);
+        QVERIFY(m_server.asked.contains(u"POST /api/conversations {\"mode\":\"chat\",\"place\":\"\",\"project_id\":null,\"research\":true}"_s));
+        QCOMPARE(text(u"Store.thread.reply.status"_s), u"Researching"_s);
+        QCOMPARE(run(u"Store.thread.reply.steps[0].parts[0].steps.length"_s).toInt(), 0);
+        QCOMPARE(run(u"Store.thread.reply.steps[0].parts[1].steps.length"_s).toInt(), 1);
+        QTest::qWait(150);
+        QCOMPARE(run(u"lines.length"_s, u"Steps"_s).toInt(), 2);
+        QCOMPARE(run(u"pages"_s, u"Steps"_s).toInt(), 1);
+
+        // The saved answer has a PDF, and its chart stands in the text. An answer without research has no PDF.
+        run(u"Client.stop('c3')"_s);
+        QTRY_VERIFY(run(u"Store.thread.reply === null"_s).toBool());
+        m_server.hold = false;
+        run(u"Store.put('c3', { loaded: true, messages: [Object.assign({}, Store.threads.c3.messages[1], { id: 7, content: '# R\\nIt grew.\\n[chart: sales]' })] })"_s);
+        QTest::qWait(150);
+        QVERIFY(run(u"researched"_s, u"AssistantMessage"_s).toBool());
+        QCOMPARE(run(u"charts.length"_s, u"AssistantMessage"_s).toInt(), 1);
+        QVERIFY(part(u"ChartView"_s));
+        run(u"researchChosen(false)"_s, u"Composer"_s);
+        QTRY_VERIFY(m_server.asked.contains(u"PATCH /api/conversations/c3 {\"research\":false}"_s));
+        QVERIFY(!run(u"research"_s, u"Composer"_s).toBool());
+        run(u"Store.go('')"_s);
+    }
+
     void money()
     {
         run(u"Store.goPage('money')"_s);
@@ -241,6 +284,42 @@ private slots:
                 QVERIFY(run(u"opened"_s, u"Settings"_s).toBool());
             }
         }
+        run(u"Store.section = ''"_s);
+    }
+
+    void colors()
+    {
+        // Words on a filled button can be read in both themes.
+        for (const auto choice : {"light", "dark"}) {
+            run(u"Theme.choice = '%1'"_s.arg(QString::fromLatin1(choice)));
+            const auto ink = run(u"Theme.actionInk"_s).value<QColor>(), fill = run(u"Theme.action"_s).value<QColor>();
+            QVERIFY(qAbs(ink.lightness() - fill.lightness()) > 150);
+        }
+    }
+
+    void holding()
+    {
+        // What has to be held does nothing on a click.
+        run(u"Store.section = 'finance'"_s);
+        QTRY_VERIFY(part(u"Confirm"_s));
+        run(u"open()"_s, u"Confirm"_s);
+        QTRY_VERIFY(run(u"opened"_s, u"Confirm"_s).toBool());
+        auto *window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+        QQuickItem *button = window->activeFocusItem();
+        QVERIFY(button && button->property("hold").toBool());
+        QTest::qWait(300); // until the window has its size
+        const QPoint at = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, {}, at);
+        QTest::qWait(150);
+        QVERIFY(run(u"opened"_s, u"Confirm"_s).toBool());
+        QVERIFY(!m_server.asked.contains(u"DELETE /api/money/connection"_s));
+        m_server.answers[u"DELETE /api/money/connection"_s] = json("{}");
+        QTest::mouseMove(window, at);
+        QTest::mousePress(window, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(button->property("pressed").toBool());
+        QTRY_VERIFY(m_server.asked.contains(u"DELETE /api/money/connection"_s));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, at);
+        QVERIFY(!run(u"visible"_s, u"Confirm"_s).toBool() || !run(u"opened"_s, u"Confirm"_s).toBool());
         run(u"Store.section = ''"_s);
     }
 

@@ -9,7 +9,9 @@ AbstractButton {
     property string glyph
     property bool chosen: false
     property bool danger: false
+    property bool hold: false // has to be held down
     readonly property color ink: danger ? Theme.bad : Theme.text
+    signal held
 
     width: parent ? parent.width : implicitWidth
     implicitHeight: Math.max(36, words.implicitHeight + 14)
@@ -18,6 +20,11 @@ AbstractButton {
     background: Rectangle {
         radius: 9
         color: row.hovered || row.visualFocus ? Theme.hover : "transparent"
+        Hold {
+            target: row
+            on: row.hold
+            onDone: row.held()
+        }
     }
     contentItem: Item {
         Icon {

@@ -48,10 +48,11 @@ Popup {
                 onClicked: dialog.close()
             }
             PillButton {
-                text: dialog.action
+                text: `Hold to ${dialog.action.toLowerCase()}`
                 danger: true
+                hold: true
                 focus: true
-                onClicked: {
+                onHeld: {
                     dialog.close();
                     dialog.confirmed();
                 }

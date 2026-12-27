@@ -12,10 +12,10 @@ AbstractButton {
     rightPadding: 10
     hoverEnabled: true
     text: Store.modelName
-    onClicked: menu.opened ? menu.close() : menu.open()
+    onClicked: menu.toggle()
     background: Rectangle {
         radius: 9
-        color: button.hovered || menu.opened ? Theme.soft : "transparent"
+        color: button.hovered || menu.visible ? Theme.soft : "transparent"
         border.color: Theme.series[0]
         border.width: button.visualFocus ? 2 : 0
     }
@@ -43,16 +43,9 @@ AbstractButton {
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-    Popup {
+    Drop {
         id: menu
-        y: button.height + 4
         width: 300
-        padding: 6
-        background: Rectangle {
-            radius: 14
-            color: Theme.raised
-            border.color: Theme.line
-        }
         contentItem: Column {
             ListView {
                 width: parent.width

@@ -19,11 +19,11 @@ AbstractButton {
     text: at ? at[1] : none
     onClicked: {
         menu.active = true;
-        menu.item.opened ? menu.item.close() : menu.item.open();
+        menu.item.toggle();
     }
     background: Rectangle {
         radius: picker.plain ? 7 : 17
-        color: picker.hovered || (menu.item?.opened ?? false) ? Theme.soft : "transparent"
+        color: picker.hovered || (menu.item?.visible ?? false) ? Theme.soft : "transparent"
         border.color: picker.visualFocus ? Theme.series[0] : Theme.strong
         border.width: picker.plain && !picker.visualFocus ? 0 : 1
     }
@@ -40,7 +40,7 @@ AbstractButton {
         }
         Icon {
             anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: picker.plain ? 2 : 11 }
-            visible: !picker.plain || picker.hovered || (menu.item?.opened ?? false)
+            visible: !picker.plain || picker.hovered || (menu.item?.visible ?? false)
             name: "down"
             size: 14
             color: Theme.dim
@@ -51,20 +51,12 @@ AbstractButton {
     Loader {
         id: menu
         active: false
-        sourceComponent: Popup {
+        sourceComponent: Drop {
             id: popup
             parent: picker
-            y: picker.height + 4
-            x: Math.min(0, picker.width - width)
+            atRight: width > picker.width
             width: Math.max(picker.width, 210)
-            padding: 6
-            margins: 8
-            background: Rectangle {
-                radius: 14
-                color: Theme.raised
-                border.color: Theme.line
-            }
-            onOpened: list.positionViewAtIndex(picker.options.indexOf(picker.at), ListView.Contain)
+            onVisibleChanged: if (visible) Qt.callLater(list.positionViewAtIndex, picker.options.indexOf(picker.at), ListView.Contain)
             contentItem: ListView {
                 id: list
                 implicitHeight: Math.min(contentHeight, 300)

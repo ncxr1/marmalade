@@ -19,6 +19,8 @@ Item {
     readonly property bool compact: width < 560
     readonly property bool empty: !chatId || (thread.loaded && !thread.messages.length && !thread.reply && !thread.problem)
     readonly property real column: Math.min(1720, width) - (compact ? 32 : 64)
+    property bool wanted: false // Research, for a chat that isn't there yet
+    readonly property bool research: chatId ? Boolean(Store.chats.find(c => c.id === chatId)?.research) : wanted
     property bool pinned: true // follow the answer while it is written
 
     function follow() {
@@ -27,10 +29,11 @@ Item {
     }
     function send(text) {
         pinned = true;
-        Store.send(chatId, text, { mode: mode, place: place, project_id: space || null }, id => created(id));
+        Store.send(chatId, text, { mode: mode, place: place, project_id: space || null, research: wanted }, id => created(id));
     }
     onChatIdChanged: {
         pinned = true;
+        wanted = false;
         Qt.callLater(follow);
         if (visible)
             composer.focusField();
@@ -169,8 +172,15 @@ Item {
         chatId: chat.chatId
         mode: chat.mode
         modes: chat.modes
+        research: chat.research
         onSent: text => chat.send(text)
         onModeChosen: mode => chat.modeChosen(mode)
+        onResearchChosen: on => {
+            if (chat.chatId)
+                Store.setResearch(chat.chatId, on);
+            else
+                chat.wanted = on;
+        }
     }
     Flow {
         id: ideas

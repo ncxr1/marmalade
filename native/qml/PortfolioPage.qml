@@ -12,14 +12,15 @@ PageFrame {
     property bool refreshing: false
 
     title: "Portfolio"
+    waiting: !data && !Store.portfolioProblem
     place: "portfolio"
     greeting: "Ask about your investments"
     ideas: ["How concentrated is my portfolio?", "Which holdings gained and lost the most?", "How much of my money is in single stocks?",
         "What would 7% a year for 20 years turn this into?"]
     actions: PillButton {
         visible: page.live
-        enabled: !page.refreshing
-        text: page.refreshing ? "Updating" : page.portfolio?.market_open === false ? "Market closed"
+        working: page.refreshing
+        text: page.portfolio?.market_open === false ? "Market closed"
             : `Prices ${page.portfolio?.as_of ? Store.ago(page.portfolio.as_of) : ""}`
         onClicked: {
             page.refreshing = true;
@@ -46,11 +47,6 @@ PageFrame {
         text: Store.portfolioProblem
         color: Theme.bad
         wrapMode: Text.Wrap
-    }
-    Text {
-        visible: !page.data && !Store.portfolioProblem
-        text: "Loading"
-        color: Theme.dim
     }
     Column {
         visible: page.portfolio !== null && !page.filled

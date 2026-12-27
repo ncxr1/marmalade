@@ -10,6 +10,7 @@ Item {
     property string place
     property string greeting
     property var ideas: []
+    property bool waiting: false // for what it shows
     property alias actions: extra.data
     default property alias parts: body.data
     // undefined: the page's latest chat, "": a new one
@@ -53,12 +54,20 @@ Item {
                 onClicked: Store.assistant = !Store.assistant
             }
         }
+        Ghost {
+            x: 32
+            y: 72
+            width: body.width
+            waiting: frame.waiting
+        }
         Column {
             id: body
             x: 32
             y: 72
             width: scroller.width - 64
             spacing: 28
+            opacity: frame.waiting ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: 250 } }
         }
     }
     Rectangle {

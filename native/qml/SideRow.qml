@@ -7,13 +7,14 @@ AbstractButton {
 
     property string glyph
     property bool active: false
+    property bool marked: true // whether it shows that by itself
 
     width: parent ? parent.width : implicitWidth
     implicitHeight: 36
     hoverEnabled: true
     background: Rectangle {
         radius: 9
-        color: row.active || row.hovered ? Theme.hover : "transparent"
+        color: row.active && row.marked || row.hovered ? Theme.hover : "transparent"
         border.color: Theme.series[0]
         border.width: row.visualFocus ? 2 : 0
     }

@@ -36,8 +36,9 @@ SettingRow {
         PillButton {
             id: save
             visible: !row.has
-            text: row.busy ? "Checking" : "Save"
+            text: "Save"
             primary: true
+            working: row.busy
             enabled: !row.busy && key.text.trim() !== ""
             onClicked: row.act("PUT", { key: key.text })
         }

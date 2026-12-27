@@ -143,6 +143,7 @@ Sheet {
         PillButton {
             text: "Add"
             primary: true
+            working: sheet.busy
             enabled: !sheet.busy && symbol.text.trim() !== "" && sheet.count > 0
             onClicked: sheet.add()
         }

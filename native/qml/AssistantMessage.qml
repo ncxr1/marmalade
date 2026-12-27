@@ -19,8 +19,12 @@ Column {
     readonly property var working: ["get_overview", "find_finance_data", "get_details"]
     readonly property bool ownTable: Writer.hasTable(message.content)
     // While it is being written only charts show, as its own tables may still come.
-    readonly property var views: live && !message.content ? [] : message.steps.filter(s => s.ok && s.view && !working.includes(s.name)
-        && (s.view.type === "chart" || (s.view.type === "table" && s.view.rows.length > 1 && !ownTable && !live))).map(s => s.view)
+    readonly property bool researched: message.steps.some(s => s.parts?.length)
+    // The charts that can stand in the text. Those of research only show where the report has a place for them.
+    readonly property var charts: Store.flat(message.steps, s => s.parts ? Store.flat(s.parts, p => p.steps) : [s]).filter(s => s.ok && s.view?.type === "chart").map(s => s.view)
+    readonly property var placed: Writer.charts(message.content)
+    readonly property var views: researched || (live && !message.content) ? [] : message.steps.filter(s => s.ok && s.view && !working.includes(s.name)
+        && ((s.view.type === "chart" && !placed.includes(s.view.title.toLowerCase())) || (s.view.type === "table" && s.view.rows.length > 1 && !ownTable && !live))).map(s => s.view)
     readonly property var missing: message.figures ? message.figures.missing : []
     readonly property var links: message.figures ? message.figures.links ?? [] : []
 
@@ -132,6 +136,7 @@ Column {
         width: parent.width
         visible: parts.length > 0
         parts: answer.doc.lead
+        charts: answer.charts
     }
     Loader {
         width: parent.width
@@ -181,6 +186,7 @@ Column {
                 y: answer.sided ? 20 : name.y + name.height + 12
                 width: parent.width - x
                 parts: section.modelData.parts
+                charts: answer.charts
             }
         }
     }
@@ -229,16 +235,17 @@ Column {
     AbstractButton {
         id: pdf
         property var saved: null // the file, or what went wrong
-        visible: !answer.live && answer.doc.report
+        visible: !answer.live && answer.researched && answer.message.content !== ""
         width: Math.min(440, parent.width)
         height: 62
         hoverEnabled: true
-        text: "Save as PDF"
+        text: "Open the PDF"
         onClicked: {
-            if (saved?.path)
+            if (!saved?.path)
+                saved = Writer.savePdf(answer.title, answer.message.content, answer.message.created_at,
+                    answer.charts.filter((c, i) => answer.placed.includes(c.title.toLowerCase()) && answer.charts.findIndex(o => o.title === c.title) === i), answer.missing);
+            if (saved.path)
                 Qt.openUrlExternally("file://" + encodeURI(saved.path));
-            else
-                saved = Writer.savePdf(answer.title, answer.message.content, answer.message.created_at, answer.views.filter(v => v.type === "chart"), answer.missing);
         }
         background: Rectangle {
             radius: 14
@@ -268,7 +275,7 @@ Column {
                 }
                 Text {
                     width: parent.width
-                    text: pdf.saved?.problem || (pdf.saved ? "Saved in Downloads. Click to open" : "Save as PDF")
+                    text: pdf.saved?.problem || (pdf.saved ? "Saved in Downloads" : "Open the PDF")
                     color: pdf.saved?.problem ? Theme.bad : Theme.dim
                     font.pixelSize: 12
                     elide: Text.ElideRight
@@ -277,7 +284,7 @@ Column {
             Icon {
                 id: arrow
                 anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 16 }
-                name: pdf.saved?.path ? "check" : "download"
+                name: pdf.saved?.path ? "check" : "file"
                 color: Theme.dim
             }
         }

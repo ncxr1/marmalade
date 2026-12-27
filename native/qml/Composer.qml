@@ -8,11 +8,13 @@ Column {
     property string chatId
     property string mode: "chat"
     property bool modes: true
+    property bool research: false
     readonly property bool busy: (Store.threads[chatId] ?? Store.blank).reply !== null
     readonly property bool finance: mode === "finance"
     readonly property bool web: Boolean(Store.settings?.web_search)
     signal sent(string text)
     signal modeChosen(string mode)
+    signal researchChosen(bool on)
 
     spacing: 8
 
@@ -94,7 +96,7 @@ Column {
                 font.pixelSize: 16
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
-                placeholderText: composer.finance && composer.modes ? "Ask about your money" : "Ask anything"
+                placeholderText: composer.research ? "What should it research?" : composer.finance && composer.modes ? "Ask about your money" : "Ask anything"
                 placeholderTextColor: Theme.dim
                 selectionColor: Theme.selection
                 selectedTextColor: Theme.text
@@ -126,6 +128,17 @@ Column {
                 about: on ? "Web is on: it can search the internet when it needs to" : "Turn on Web to let it search the internet"
                 onClicked: Store.set({ web_search: !on })
             }
+            Toggle {
+                text: "Research"
+                glyph: "research"
+                on: composer.research
+                about: on ? "Research is on: it digs deep and writes a report with a PDF" : "Turn on Research for a deep report with a PDF"
+                onClicked: {
+                    if (!on && !composer.web)
+                        Store.set({ web_search: true });
+                    composer.researchChosen(!on);
+                }
+            }
         }
         AbstractButton {
             id: go
@@ -146,7 +159,7 @@ Column {
                     anchors.centerIn: parent
                     visible: !composer.busy
                     name: "up"
-                    color: Theme.onAction
+                    color: Theme.actionInk
                 }
                 Rectangle {
                     anchors.centerIn: parent
@@ -154,7 +167,7 @@ Column {
                     width: 11
                     height: 11
                     radius: 2
-                    color: Theme.onAction
+                    color: Theme.actionInk
                 }
             }
             HoverHandler { cursorShape: Qt.PointingHandCursor }

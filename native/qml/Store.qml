@@ -163,6 +163,10 @@ QtObject {
         chats = chats.map(c => c.id === id ? Object.assign({}, c, { mode: next }) : c);
         Client.call("PATCH", `/api/conversations/${id}`, { mode: next }, failed => problem = failed);
     }
+    function setResearch(id, on) {
+        chats = chats.map(c => c.id === id ? Object.assign({}, c, { research: on }) : c);
+        Client.call("PATCH", `/api/conversations/${id}`, { research: on }, failed => problem = failed);
+    }
     function rename(id, title) {
         Client.call("PATCH", `/api/conversations/${id}`, { title }, failed => { problem = failed; refreshChats(); });
     }
@@ -179,7 +183,7 @@ QtObject {
         });
     }
 
-    /// Sends to a chat, or starts one with `about` it (its mode, place and project_id) and hands over its id.
+    /// Sends to a chat, or starts one with `about` it (its mode, place, project_id and research) and hands over its id.
     function send(id, text, about, made) {
         const content = text.trim();
         if (id) {
@@ -236,7 +240,15 @@ QtObject {
         } else if (name === "step") {
             reply.status = "";
             const at = reply.steps.findIndex(s => s.id === data.id);
-            reply.steps = at < 0 ? [...reply.steps, data] : reply.steps.map((s, i) => i === at ? data : s);
+            reply.steps = at < 0 ? [...reply.steps, data] : reply.steps.map((s, i) => i === at ? Object.assign({}, s, data) : s);
+        } else if (name === "part") { // of a research step: something was looked up for it, or it is done
+            const { id, part, step } = data;
+            const change = one => {
+                const at = step ? one.steps.findIndex(s => s.id === step.id) : -1;
+                const steps = !step ? one.steps : at < 0 ? [...one.steps, step] : one.steps.map((s, i) => i === at ? step : s);
+                return Object.assign({}, one, step ? {} : { ok: data.ok, result: data.result }, { steps });
+            };
+            reply.steps = reply.steps.map(s => s.id === id ? Object.assign({}, s, { parts: s.parts.map((p, i) => i === part ? change(p) : p) }) : s);
         } else if (name === "figures") {
             reply.figures = data;
         } else if (name === "error") {
@@ -275,6 +287,9 @@ QtObject {
         interval: 400
         onTriggered: store.load(chat)
     }
+
+    /// What `each` gives for every one of them, as one list. Qt's own JavaScript has no flatMap.
+    function flat(list, each) { return [].concat(...list.map(each)); }
 
     // --- Words and numbers ---
 

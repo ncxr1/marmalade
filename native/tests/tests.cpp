@@ -80,6 +80,18 @@ private slots:
         QCOMPARE(bare.sections.size(), 4);
     }
 
+    void chartsInTheText()
+    {
+        const auto blocks = md::parse(u"Sales grew.\n[chart: Sales by year]\nThen they fell."_s);
+        QCOMPARE(blocks.size(), 3);
+        QCOMPARE(blocks[1].kind, md::Block::Chart);
+        QCOMPARE(blocks[1].text, u"Sales by year"_s);
+        // Its line doesn't show while it is being written.
+        QCOMPARE(md::read(u"Sales grew.\n[chart: Sal"_s, true).lead.size(), 1);
+        QCOMPARE(md::read(u"Sales grew.\n[cha"_s, true).lead.size(), 1);
+        QCOMPARE(md::read(u"As [the bank](https://a.exam"_s, true).lead.size(), 1);
+    }
+
     void boldStillArriving()
     {
         QCOMPARE(md::closeBold(u"It is **very imp"_s), u"It is **very imp**"_s);
@@ -179,6 +191,12 @@ private slots:
         for (int n = 1; n < 9; ++n) // in the text and in the list of sources
             QVERIFY2(made.count("https://a.example/" + QByteArray::number(n)) >= 2, qPrintable(QString::number(n)));
         QVERIFY(!paper.save(u"/nowhere/a.pdf"_s).isEmpty());
+
+        // A chart stands where the text has a place for it, which is on another page here.
+        Paper placed = paper;
+        placed.content += u"[chart: price]\n"_s;
+        QCOMPARE(placed.save(path), QString());
+        QVERIFY(QFile(path).size() != made.size());
     }
 };
 

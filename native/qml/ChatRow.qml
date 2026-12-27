@@ -10,8 +10,7 @@ Item {
     readonly property bool busy: Boolean((Store.threads[chat.id] ?? Store.blank).reply)
     property bool renaming: false
     property bool moving: false
-    readonly property bool choosing: menu.item?.opened ?? false
-    signal removing
+    readonly property bool choosing: menu.item?.visible ?? false
 
     width: parent ? parent.width : 0
     height: 36
@@ -72,25 +71,18 @@ Item {
         Accessible.name: "More"
         onClicked: {
             menu.active = true;
-            row.choosing ? menu.item.close() : menu.item.open();
+            menu.item.toggle();
         }
     }
     Loader {
         id: menu
         active: false
-        sourceComponent: Popup {
+        sourceComponent: Drop {
             id: popup
-            parent: row
-            x: row.width - width
-            y: row.height + 2
+            parent: more
+            atRight: true
             width: 200
-            padding: 6
             onClosed: row.moving = false
-            background: Rectangle {
-                radius: 12
-                color: Theme.raised
-                border.color: Theme.line
-            }
             contentItem: Column {
                 MenuRow {
                     visible: !row.moving
@@ -112,12 +104,13 @@ Item {
                 }
                 MenuRow {
                     visible: !row.moving
-                    text: "Delete"
+                    text: "Hold to delete"
                     glyph: "trash"
                     danger: true
-                    onClicked: {
+                    hold: true
+                    onHeld: {
                         popup.close();
-                        row.removing();
+                        Store.remove(row.chat.id);
                     }
                 }
                 Repeater {
