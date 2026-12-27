@@ -12,6 +12,8 @@ Column {
     readonly property bool busy: (Store.threads[chatId] ?? Store.blank).reply !== null
     readonly property bool finance: mode === "finance"
     readonly property bool web: Boolean(Store.settings?.web_search)
+    // Only the icons when their names don't fit next to the send button.
+    readonly property bool tight: (modes ? finances.full : 0) + searches.full + digs.full + 80 > width
     signal sent(string text)
     signal modeChosen(string mode)
     signal researchChosen(bool on)
@@ -32,9 +34,12 @@ Column {
         property string glyph
         property bool on: false
         property string about
+        property bool bare: false
+        readonly property real full: name.implicitWidth + 44
         implicitHeight: 34
         leftPadding: 10
-        rightPadding: 12
+        rightPadding: bare ? 10 : 12
+        Accessible.name: text
         hoverEnabled: true
         readonly property color ink: on ? Theme.brand : hovered ? Theme.text : Theme.dim
         background: Rectangle {
@@ -52,6 +57,8 @@ Column {
                 color: toggle.ink
             }
             Text {
+                id: name
+                visible: !toggle.bare
                 anchors.verticalCenter: parent.verticalCenter
                 text: toggle.text
                 color: toggle.ink
@@ -113,7 +120,10 @@ Column {
         }
         Row {
             anchors { left: parent.left; bottom: parent.bottom; leftMargin: 10; bottomMargin: 10 }
+            spacing: 4
             Toggle {
+                id: finances
+                bare: composer.tight
                 visible: composer.modes
                 text: "Finance"
                 glyph: "portfolio"
@@ -122,6 +132,8 @@ Column {
                 onClicked: composer.modeChosen(on ? "chat" : "finance")
             }
             Toggle {
+                id: searches
+                bare: composer.tight
                 text: "Web"
                 glyph: "globe"
                 on: composer.web
@@ -129,6 +141,8 @@ Column {
                 onClicked: Store.set({ web_search: !on })
             }
             Toggle {
+                id: digs
+                bare: composer.tight
                 text: "Research"
                 glyph: "research"
                 on: composer.research

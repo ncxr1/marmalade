@@ -199,6 +199,22 @@ def test_an_answer_that_repeats_itself_is_stopped(client: TestClient, script: Sc
     assert "6SML" not in str(seen[2].messages) and reply["content"] == "# Report"
 
 
+def test_a_very_long_link_comes_back_whole(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long = "https://www.google.com/goto?url=" + "CAESkAEB" * 40
+    sent: list[str] = []
+
+    def answer(request: Request) -> list[Delta]:
+        sent.append(str(request.messages[-1]["content"]))
+        return [Delta(content=f"It is [here]({sent[-1].split()[-1]}).")]
+
+    replies(monkeypatch, answer)
+    chat_id = client.post("/api/conversations", json={"mode": "chat"}).json()["id"]
+    _, reply = send(client, chat_id, f"What is at {long}")
+    assert len(sent[0]) < 70 and reply["content"] == f"It is [here]({long})."
+
+
 def test_a_table_is_not_taken_for_an_answer_that_repeats_itself() -> None:
     assert agent.unstuck("|" + "---|" * 200) is None
     assert agent.unstuck("".join(f"| {n} | $5 |\n" for n in range(200))) is None

@@ -388,3 +388,15 @@ def test_a_plain_chat_can_search_and_not_see_money(
     seen = script([[Delta(content="Hi")]])
     ask(client, mode="chat")
     assert [t["function"]["name"] for t in seen[0].tools] == ["search_web", "read_page"]
+
+
+def test_a_very_long_address_gets_a_short_name_for_the_model() -> None:
+    long = "https://www.google.com/goto?url=" + "CAESkAEB" * 40
+    short = websearch.ShortLinks()
+    text = f"[A]({long}) and [B]({long}xyz), see https://b.example/x."
+    sent = short.shorten(text)
+    assert "CAESkAEB" not in sent and "https://b.example/x." in sent and len(sent) < 160
+    assert short.shorten(text) == sent and short.restore(sent) == text
+    broken = "https://[a" + "b" * 300
+    assert short.restore(short.shorten(broken)) == broken
+    assert websearch.site(broken) == broken

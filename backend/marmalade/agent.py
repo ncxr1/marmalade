@@ -275,11 +275,66 @@ def _aside(turn: Turn) -> Event:
     return Event("aside", {"content": said})
 
 
-async def _end(replies: AsyncIterator[Delta]) -> None:
-    """Stop listening, so the service needn't go on."""
-    close: Callable[[], Awaitable[None]] | None = getattr(replies, "aclose", None)
-    if close:
-        await close()
+def _with_short_links(message: Json, short: websearch.ShortLinks) -> Json:
+    sent = dict(message)
+    if isinstance(sent.get("content"), str):
+        sent["content"] = short.shorten(sent["content"])
+    if calls := cast(list[Json], sent.get("tool_calls") or []):
+        sent["tool_calls"] = [
+            {**call, "function": {**call["function"],
+             "arguments": short.shorten(call["function"]["arguments"])}}
+            for call in calls
+        ]  # fmt: skip
+    return sent
+
+
+@dataclass
+class Heard:
+    """What came with one reply, next to its text."""
+
+    calls: dict[int, Call] = field(default_factory=dict[int, Call])
+    thoughts: str = ""
+    source: str = ""  # which field the thoughts came in
+    cut_off: bool = False
+
+
+async def _listen(
+    turn: Turn, replies: AsyncIterator[Delta], heard: Heard, short: websearch.ShortLinks
+) -> AsyncGenerator[Event]:
+    """Take in one reply as it is written."""
+    looked = 0
+    try:
+        async for delta in replies:
+            for part in delta.tools:
+                call = heard.calls.setdefault(part.index, Call())
+                call.id = part.id or call.id
+                call.name += part.name if part.name != call.name else ""
+                call.raw += part.arguments
+                call.extra |= part.extra
+            heard.cut_off = heard.cut_off or delta.cut_off
+            if delta.thought and turn.content.strip():
+                yield _aside(turn)
+            if delta.content or delta.reasoning:
+                turn.content += delta.content
+                turn.reasoning += delta.reasoning
+                heard.thoughts += delta.reasoning
+                heard.source = delta.source or heard.source
+                yield Event("delta", {"content": delta.content, "reasoning": delta.reasoning})
+            if len(turn.content) + len(heard.thoughts) - looked > STUCK // 2:
+                looked = len(turn.content) + len(heard.thoughts)
+                before = unstuck(turn.content or heard.thoughts)
+                if before is not None:
+                    turn.content = before if turn.content else ""
+                    heard.cut_off = True
+                    break
+        close: Callable[[], Awaitable[None]] | None = getattr(replies, "aclose", None)
+        if close:
+            await close()  # the service needn't go on
+    finally:  # also when the user stops it
+        turn.content = short.restore(turn.content)
+        turn.reasoning = short.restore(turn.reasoning)
+        for call in heard.calls.values():
+            call.raw = short.restore(call.raw)
 
 
 async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
@@ -291,49 +346,25 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
 
     messages: list[Json] = [{"role": "system", "content": turn.system}, *turn.history]
     seen: set[str] = set()
+    short, rounds = websearch.ShortLinks(), turn.rounds
     told_trimmed = asked_again = sent_back = shortened = False
     failures = round_number = 0
     while True:
-        may_call = bool(schemas) and round_number < turn.rounds and failures < 3
+        may_call = bool(schemas) and round_number < rounds and failures < 3
         reply = reply_room(turn.context, turn.thinking, turn.long)
         messages, trimmed = fit(messages, room(turn.context))
         if trimmed and not told_trimmed:
             told_trimmed = True
             yield Event("trimmed", {})
+        sent = [_with_short_links(message, short) for message in messages]
         request = Request(
-            turn.target, messages, turn.temperature, turn.thinking, reply, schemas, may_call,
+            turn.target, sent, turn.temperature, turn.thinking, reply, schemas, may_call,
             turn.tools_in_text,
         )  # fmt: skip
-        parts: dict[int, Call] = {}
-        cut_off = False
-        thoughts = source = ""
-        looked: int = 0
-        reply_parts: AsyncIterator[Delta] = stream(request)
+        heard = Heard()
         try:
-            async for delta in reply_parts:
-                for part in delta.tools:
-                    call = parts.setdefault(part.index, Call())
-                    call.id = part.id or call.id
-                    call.name += part.name if part.name != call.name else ""
-                    call.raw += part.arguments
-                    call.extra |= part.extra
-                cut_off = cut_off or delta.cut_off
-                if delta.thought and turn.content.strip():
-                    yield _aside(turn)
-                if delta.content or delta.reasoning:
-                    turn.content += delta.content
-                    turn.reasoning += delta.reasoning
-                    thoughts, source = thoughts + delta.reasoning, delta.source or source
-                    data = {"content": delta.content, "reasoning": delta.reasoning}
-                    yield Event("delta", data)
-                if len(turn.content) + len(thoughts) - looked > STUCK // 2:
-                    looked = len(turn.content) + len(thoughts)
-                    before: str | None = unstuck(turn.content or thoughts)
-                    if before is not None:
-                        turn.content = before if turn.content else ""
-                        cut_off = True
-                        break
-            await _end(reply_parts)
+            async for event in _listen(turn, stream(request), heard, short):
+                yield event
         except TooLong as error:
             # It follows less than it says, or it counts differently. Leave more out and go on.
             shorter = min(error.limit or turn.context, turn.context * 3 // 4)
@@ -345,7 +376,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             continue
         if shortened:
             learn_length(turn.target, turn.context)
-        calls = [parts[i] for i in sorted(parts) if parts[i].name]
+        calls = [heard.calls[i] for i in sorted(heard.calls) if heard.calls[i].name]
         if calls and may_call:
             said = turn.content.strip()
             if said:  # what it said before looking something up is working-out
@@ -363,8 +394,8 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
                     for c in calls
                 ],
             }  # fmt: skip
-            if source:  # some models need their own thoughts back to go on from a lookup
-                asked[source] = thoughts
+            if heard.source:  # some models need their own thoughts back to go on from a lookup
+                asked[heard.source] = heard.thoughts
             messages.append(asked)
             worked = False
             for call in calls:
@@ -385,20 +416,20 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             continue
         if not turn.content.strip() and turn.steps and not asked_again:
             asked_again = True  # some models go quiet after a lookup
-            round_number = turn.rounds
+            round_number = rounds
             messages.append({"role": "user", "content": ANSWER_NOW})
             continue
-        again = turn.second_try and may_call and not sent_back and not cut_off
+        again = turn.second_try and may_call and not sent_back and not heard.cut_off
         if again and (objection := _objection(turn)):
             sent_back = True
             answer: Json = {"role": "assistant", "content": turn.content.strip()}
-            if source:
-                answer[source] = thoughts
+            if heard.source:
+                answer[heard.source] = heard.thoughts
             messages += [answer, {"role": "user", "content": objection}]
             yield _aside(turn)
             yield Event("status", {"text": "Checking its figures and links"})
             continue
-        if cut_off:
+        if heard.cut_off:
             yield Event("cut_off", {})
         break
     if turn.tools and turn.content.strip():

@@ -173,6 +173,7 @@ private slots:
         QTest::qWait(150);
         QCOMPARE(run(u"lines.length"_s, u"Steps"_s).toInt(), 2);
         QCOMPARE(run(u"pages"_s, u"Steps"_s).toInt(), 1);
+        QCOMPARE(run(u"questions.length"_s, u"Steps"_s).toInt(), 1); // the other isn't done
 
         // The saved answer has a PDF, and its chart stands in the text. An answer without research has no PDF.
         run(u"Client.stop('c3')"_s);
@@ -187,6 +188,15 @@ private slots:
         QTRY_VERIFY(m_server.asked.contains(u"PATCH /api/conversations/c3 {\"research\":false}"_s));
         QVERIFY(!run(u"research"_s, u"Composer"_s).toBool());
         run(u"Store.go('')"_s);
+
+        // Only icons when the names would end up under the send button.
+        auto *window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+        const QSize size = window->size();
+        window->resize(560, size.height());
+        QTRY_VERIFY(run(u"tight"_s, u"Composer"_s).toBool());
+        window->resize(1180, size.height());
+        QTRY_VERIFY(!run(u"tight"_s, u"Composer"_s).toBool());
+        window->resize(size);
     }
 
     void money()

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Web search: the model service's own, then services with a key, then Exa's free one."""
 
+import hashlib
 import json
 import re
 import time
@@ -23,6 +24,7 @@ AGENT = {"User-Agent": "Marmalade"}
 LINK = re.compile(r"https?://[^\s<>\"'`|\\^{}]+")
 CODE = re.compile(r"```.*?```|`[^`]*`", re.DOTALL)
 BUSY_WAITS = (2.0, 5.0, 10.0)  # seconds between tries when every service is too busy
+LONGEST_LINK = 200  # characters; a longer one gets a short name for the model
 PICTURE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 
@@ -309,15 +311,21 @@ def check(service: Service) -> None:
 # --- What the assistant uses ---
 
 
+def _host(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:  # pages and models come up with addresses that can't be one
+        return ""
+
+
 def _google(url: str) -> bool:
-    return f".{urlsplit(url).hostname}".endswith(".google.com")
+    return f".{_host(url)}".endswith(".google.com")
 
 
 def _real_address(url: str) -> str:
     """Where a link that goes through Google leads. Those are too long for a model to copy without
     a slip. Google is only asked when the link itself doesn't say."""
-    parts = urlsplit(url)
-    if not _google(url) or parts.path not in ("/goto", "/url"):
+    if not _google(url) or (parts := urlsplit(url)).path not in ("/goto", "/url"):
         return url
     for name in ("url", "q"):
         for value in parse_qs(parts.query).get(name, []):
@@ -332,7 +340,7 @@ def _real_address(url: str) -> str:
 
 
 def site(url: str) -> str:
-    return (urlsplit(url).hostname or url).removeprefix("www.")
+    return (_host(url) or url).removeprefix("www.")
 
 
 def links(text: str) -> set[str]:
@@ -344,6 +352,29 @@ def links(text: str) -> set[str]:
             url = url[:-1].rstrip(".,;:!?*_")
         found.add(url)
     return found
+
+
+class ShortLinks:
+    """Short names for very long addresses while a model works with them. It can't copy those
+    without a slip, and may get stuck in one."""
+
+    def __init__(self) -> None:
+        self._full: dict[str, str] = {}
+
+    def shorten(self, text: str) -> str:
+        for url in sorted(links(text), key=len, reverse=True):
+            if len(url) > LONGEST_LINK:
+                short = (
+                    f"{'/'.join(url.split('/')[:3])}/{hashlib.sha256(url.encode()).hexdigest()[:8]}"
+                )
+                self._full[short] = url
+                text = text.replace(url, short)
+        return text
+
+    def restore(self, text: str) -> str:
+        for short, url in self._full.items():
+            text = text.replace(short, url)
+        return text
 
 
 def _same(url: str) -> str:

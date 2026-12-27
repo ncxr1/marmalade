@@ -10,7 +10,7 @@ Column {
     property bool live: false
     property bool inside: false // the steps of one question
     property bool open: false
-    readonly property var questions: Store.flat(items, s => s.parts ?? [])
+    readonly property var questions: Store.flat(items, s => s.parts ?? []).filter(p => p.ok !== null) // not those it was stopped in
     readonly property var lines: Store.flat(items, s => s.parts ?? [s])
     readonly property int pages: new Set(Store.flat(questions, q => q.steps).filter(s => s.ok && s.name === "read_page").map(s => s.args.url)).size
 
@@ -20,7 +20,8 @@ Column {
 
     TextButton {
         visible: !steps.live && !steps.inside
-        text: steps.questions.length ? `Researched ${steps.counted(steps.questions.length, "question")}${steps.pages ? `, read ${steps.counted(steps.pages, "page")}` : ""}`
+        text: steps.items.some(s => s.parts?.length) && !steps.questions.length ? "Research stopped"
+            : steps.questions.length ? `Researched ${steps.counted(steps.questions.length, "question")}${steps.pages ? `, read ${steps.counted(steps.pages, "page")}` : ""}`
             : steps.items.length === 1 ? steps.items[0].label : `Looked at ${steps.items.length} things`
         color: hovered ? Theme.text : Theme.dim
         glyph: steps.open ? "down" : "right"
