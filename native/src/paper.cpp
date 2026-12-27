@@ -161,13 +161,25 @@ QString body(const md::Blocks &blocks, const QList<Chart> &charts, QList<int> &l
     return out;
 }
 
-/// Moves a heading to the next page when what it is about starts there.
-void keepHeadings(QTextDocument &doc, double page)
+/// Moves a heading to the next page when what it is about starts there, and ends a table on the page
+/// of its last row: Qt repeats the head on every page the table reaches, even with just the space under it.
+void settle(QTextDocument &doc, double page)
 {
     const QAbstractTextDocumentLayout *layout = doc.documentLayout();
     const auto pageOf = [&](double y) { return int(std::floor(y / page)); };
     for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
         const QTextBlock next = block.next();
+        if (QTextTable *table = QTextCursor(block).currentTable(); table && table->lastCursorPosition().block() == block) {
+            QTextTableFormat format = table->format();
+            double end = 0;
+            for (int c = 0; c < table->columns(); ++c)
+                end = std::max(end, layout->blockBoundingRect(table->cellAt(table->rows() - 1, c).lastCursorPosition().block()).bottom());
+            if (format.headerRowCount() && pageOf(layout->frameBoundingRect(table).bottom()) != pageOf(end)) {
+                format.setBottomMargin(0);
+                table->setFormat(format);
+                doc.markContentsDirty(0, doc.characterCount());
+            }
+        }
         if (!block.blockFormat().headingLevel() || !next.isValid())
             continue;
         const double top = layout->blockBoundingRect(block).top();
@@ -245,7 +257,7 @@ QString Paper::save(const QString &path) const
         at.insertText(QString(QChar::ObjectReplacementCharacter), format);
     }
     doc.setPageSize(room);
-    keepHeadings(doc, room.height());
+    settle(doc, room.height());
 
     QPainter painter;
     if (!painter.begin(&writer))
