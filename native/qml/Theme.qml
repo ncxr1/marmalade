@@ -17,6 +17,7 @@ QtObject {
     readonly property color strong: dark ? "#4a4a4a" : "#d4d4d4"
     readonly property color action: dark ? "#f2f2f2" : "#171717"
     readonly property color actionInk: dark ? "#171717" : "#ffffff"
+    readonly property color accent: "#e5610b" // what is on, chosen or filled
     readonly property color brand: dark ? "#ff9d5c" : "#c2470a"
     readonly property color brandSoft: dark ? "#3a2a20" : "#fdf0e7"
     readonly property color good: dark ? "#4cc861" : "#006c10"

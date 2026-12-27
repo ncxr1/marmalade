@@ -559,11 +559,13 @@ Popup {
             }
             SettingRow {
                 title: "What goes over the internet"
-                text: (parent.can.auto_sync ? "A daily request to SimpleFIN for your accounts. " : "Nothing about your accounts, except when you press Sync. ")
-                    + (dialog.settings.market_data ? "Ticker symbols go to Yahoo Finance, and to TradingView or CoinGecko when it has no answer. Time Regulator is asked about market hours. " : "")
-                    + (dialog.settings.web_search ? "When the assistant searches the web, the search words go to the search service. " : "")
-                    + (parent.can.library ? "What it looks up in Firecrawl's finance library goes to Firecrawl. " : "")
-                    + (dialog.all.engine_away ? `Your chats go to ${dialog.all.engine_away}, which runs the model.` : "Your chats never leave this computer.")
+                text: [
+                    `Bank sync: SimpleFIN${parent.can.auto_sync ? "" : ", when you press Sync"}.`,
+                    dialog.settings.market_data ? "Tickers: Yahoo Finance, TradingView, CoinGecko. Market hours: Time Regulator." : "",
+                    dialog.settings.web_search ? "Web searches: your search service." : "",
+                    parent.can.library ? "Finance library: Firecrawl." : "",
+                    dialog.all.engine_away ? `Chats: ${dialog.all.engine_away}.` : ""
+                ].filter(Boolean).join(" ")
             }
         }
     }

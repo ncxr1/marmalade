@@ -24,13 +24,14 @@ SettingRow {
                 width: parent.width * Math.min(1, meter.used / meter.total)
                 height: 8
                 radius: 4
-                color: Theme.dim
+                color: Theme.accent
+                opacity: meter.own > 0 ? 0.4 : 1
             }
             Rectangle {
                 width: parent.width * meter.own / meter.total
                 height: 8
                 radius: 4
-                color: "#e5610b"
+                color: Theme.accent
             }
         }
         Text {

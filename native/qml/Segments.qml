@@ -19,8 +19,7 @@ Rectangle {
     Glide {
         id: mark
         radius: 14
-        color: Theme.dark ? "#454545" : "#ffffff"
-        border.color: Theme.line
+        color: Theme.accent
     }
     Row {
         id: row
@@ -47,7 +46,7 @@ Rectangle {
                 }
                 contentItem: Text {
                     text: one.text
-                    color: one.on || one.hovered ? Theme.text : Theme.dim
+                    color: one.on ? "#ffffff" : one.hovered ? Theme.text : Theme.dim
                     verticalAlignment: Text.AlignVCenter
                 }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }

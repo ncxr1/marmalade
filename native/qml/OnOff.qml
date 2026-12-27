@@ -16,7 +16,7 @@ AbstractButton {
     Accessible.checked: on
     background: Rectangle {
         radius: 12
-        color: button.on ? "#e5610b" : Theme.strong
+        color: button.on ? Theme.accent : Theme.strong
         border.color: Theme.series[0]
         border.width: button.visualFocus ? 2 : 0
         Behavior on color { ColorAnimation { duration: 120 } }
