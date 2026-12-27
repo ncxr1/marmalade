@@ -134,11 +134,18 @@ def test_tools_follow_the_settings() -> None:
     assert tools.available(unable) == tools.available(ABLE)
 
 
-@pytest.mark.skipif(not sandbox.available(), reason="needs bubblewrap")
+@pytest.mark.skipif(not sandbox.available(), reason="needs the sealed Python")
 def test_python_runs_in_a_sandbox() -> None:
     assert sandbox.run_python("print(sum(range(5)))").output == "10"
     assert not sandbox.run_python("open('/home/x', 'w')").ok
     assert not sandbox.run_python("import urllib.request as u; u.urlopen('http://1.1.1.1')").ok
+    for escape in ("open('/lib/x', 'w')", "open('/lib/../../etc/passwd')", "import os; os.fork()"):
+        assert not sandbox.run_python(escape).ok
+    endless = sandbox.run_python("while True: pass", timeout=0.5)
+    assert (endless.ok, endless.reason) == (False, "timed out")
+    assert not sandbox.run_python("import time; time.sleep(60)", timeout=0.5).ok
+    assert sandbox.run_python("while True: print('x' * 9999)").reason == "printed too much"
+    assert sandbox.run_python("x = 'x' * (1 << 30)").reason == "used too much memory"
 
 
 # --- The loop ---

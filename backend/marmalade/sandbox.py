@@ -1,29 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Run model-written Python in a locked-down bubblewrap sandbox.
+"""Run model-written Python sealed off from the computer.
 
-The code sees a read-only copy of /usr and an empty scratch /tmp. It has no network, no home
-folder, no other processes, no environment variables, and it dies with the runner. CPU time,
-memory, output size and the number of tasks it may start are capped, and a syscall filter blocks
-calls that load kernel code, mount, trace other programs or create namespaces. If anything the
-sandbox needs is missing nothing runs: there is no unsandboxed fallback.
+The program runs in a Python built for WebAssembly, which can reach nothing it isn't handed. It
+gets Python's own library to read and a place to print, so there are no files, no network and no
+other programs. Time, memory and output are capped. The build fetches that Python (see
+native/CMakeLists.txt). Without it nothing runs: there is no fallback outside the box.
 """
 
-import functools
-import os
-import shutil
-import signal
-import subprocess
-import tempfile
+import threading
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
-from marmalade import seccomp
-
-PYTHON = "/usr/bin/python3"
-TIMEOUT_SECONDS = 10
+HOME = Path(__file__).resolve().parents[1] / "wasi-python"
+TIMEOUT_SECONDS = 20
 MEMORY_BYTES = 1 << 30
 OUTPUT_LIMIT_BYTES = 1 << 20
 FEEDBACK_CHARS = 4000
-MAX_TASKS = 32
+NOT_SUPPORTED = 58  # what WASI calls ENOTSUP
 
 
 @dataclass(frozen=True)
@@ -33,124 +27,79 @@ class SandboxResult:
     reason: str = ""
 
 
-@functools.cache
-def _task_cap_works() -> bool:
-    """True when systemd can run a program under a cap on how many tasks it may start."""
-    if not shutil.which("systemd-run"):
-        return False
-    probe = subprocess.run(
-        ["systemd-run", "--user", "--scope", "--quiet", "-p", "TasksMax=8", "true"],
-        capture_output=True,
-        check=False,
-    )
-    return probe.returncode == 0
-
-
 def available() -> bool:
-    return bool(
-        shutil.which("bwrap")
-        and shutil.which("prlimit")
-        and os.path.exists(PYTHON)
-        and seccomp.supported()
-        and _task_cap_works()
+    return (HOME / "python.wasm").is_file()
+
+
+def _run(code: str, timeout: float, printed: bytearray) -> str:
+    """Run it to its end. Gives why it ended, or nothing if all went well."""
+    import wasmtime  # only here, as it takes a while to load
+
+    config = wasmtime.Config()
+    config.epoch_interruption = True
+    config.cache = True  # the first run on a computer takes a second longer
+    # The clock that stops a program belongs to the engine, so each run has its own.
+    engine = wasmtime.Engine(config)
+    module = wasmtime.Module.from_file(  # pyright: ignore[reportUnknownMemberType]
+        engine, str(HOME / "python.wasm")
     )
 
+    def take(data: bytes) -> int:
+        printed.extend(data)
+        if len(printed) > OUTPUT_LIMIT_BYTES:
+            engine.increment_epoch()
+        return len(data)
 
-def _command(filter_fd: int) -> list[str]:
-    args = [
-        "systemd-run",
-        "--user",
-        "--scope",
-        "--quiet",
-        "-p",
-        f"TasksMax={MAX_TASKS}",
-        "--",
-        "prlimit",
-        f"--as={MEMORY_BYTES}",
-        f"--cpu={TIMEOUT_SECONDS}",
-        f"--fsize={OUTPUT_LIMIT_BYTES}",
-        "--nofile=64",
-        "--",
-        "bwrap",
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-all",
-        "--seccomp",
-        str(filter_fd),
-        "--cap-drop",
-        "ALL",
-        "--clearenv",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--symlink",
-        "usr/bin",
-        "/bin",
-        "--symlink",
-        "usr/lib",
-        "/lib",
-    ]
-    if os.path.isdir("/usr/lib64"):
-        args += ["--symlink", "usr/lib64", "/lib64"]
-    args += [
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--chdir",
-        "/tmp",
-        "--setenv",
-        "PATH",
-        "/usr/bin",
-        "--setenv",
-        "HOME",
-        "/tmp",
-        "--setenv",
-        "LANG",
-        "C.UTF-8",
-        "--setenv",
-        "PYTHONDONTWRITEBYTECODE",
-        "1",
-        PYTHON,
-        "-I",
-        "-",
-    ]
-    return args
+    box = wasmtime.WasiConfig()
+    box.argv = ["python", "-I", "-B", "-c", code]
+    box.env = [("PYTHONHOME", "/")]
+    box.preopen_dir(str(HOME / "lib"), "/lib", False)
+    box.stdout_custom = take
+    box.stderr_custom = take
+
+    linker = wasmtime.Linker(engine)
+    linker.define_wasi()
+    # The clock can't stop a program that sleeps, so there is no sleeping.
+    linker.allow_shadowing = True
+    whole = wasmtime.ValType.i32()
+    linker.define_func(
+        "wasi_snapshot_preview1",
+        "poll_oneoff",
+        wasmtime.FuncType([whole] * 4, [whole]),
+        lambda *_: NOT_SUPPORTED,
+    )
+    store = wasmtime.Store(engine)
+    store.set_limits(memory_size=MEMORY_BYTES)
+    store.set_wasi(box)
+    store.set_epoch_deadline(1)
+    clock = threading.Timer(timeout, engine.increment_epoch)
+    clock.start()
+    try:
+        start: Any = linker.instantiate(store, module).exports(store)["_start"]
+        start(store)
+    except wasmtime.ExitTrap as end:
+        return "failed" if end.code else ""
+    except wasmtime.Trap as stop:
+        return "timed out" if stop.trap_code == wasmtime.TrapCode.INTERRUPT else "failed"
+    finally:
+        clock.cancel()
+        store.close()
+    return ""
 
 
-def run_python(code: str, timeout: float = TIMEOUT_SECONDS + 5) -> SandboxResult:
+def run_python(code: str, timeout: float = TIMEOUT_SECONDS) -> SandboxResult:
     """Execute `code` and return what it printed, trimmed to what a model should read."""
     if not available():
-        raise RuntimeError(
-            "bubblewrap, prlimit and systemd-run (user) on x86-64 are required to run model code"
-        )
-    filter_fd = os.memfd_create("seccomp")
-    os.write(filter_fd, seccomp.build_filter())
-    os.lseek(filter_fd, 0, os.SEEK_SET)
-    with tempfile.TemporaryFile() as capture:
-        process = subprocess.Popen(
-            _command(filter_fd),
-            stdin=subprocess.PIPE,
-            stdout=capture,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            pass_fds=(filter_fd,),
-        )
-        reason = ""
-        try:
-            process.communicate(code.encode(), timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            reason = "timed out"
-        os.close(filter_fd)
-        capture.seek(0)
-        raw = capture.read(OUTPUT_LIMIT_BYTES + 1).decode("utf-8", "replace")
-    if not reason:
-        reason = _reason(process.returncode, raw)
+        raise RuntimeError(f"The Python that runs model code is missing from {HOME}")
+    printed = bytearray()
+    ended = _run(code, timeout, printed)
+    raw = printed.decode("utf-8", "replace")
     text = raw.strip()
+    reason = "" if ended == "failed" else ended
+    if len(printed) > OUTPUT_LIMIT_BYTES:
+        reason = "printed too much"
+    elif ended and "MemoryError" in raw:
+        reason = "used too much memory"
     if len(text) > FEEDBACK_CHARS:
         text = text[:FEEDBACK_CHARS] + "\n... (output cut)"
     if not text:
@@ -158,15 +107,4 @@ def run_python(code: str, timeout: float = TIMEOUT_SECONDS + 5) -> SandboxResult
     if reason:
         note = f"(stopped: {reason})"
         text = note if text == "(no output)" else f"{text}\n{note}"
-    return SandboxResult(text, process.returncode == 0 and not reason, reason)
-
-
-def _reason(returncode: int, raw: str) -> str:
-    """Why the program was stopped, if a limit stopped it. bwrap reports 128 + the signal."""
-    if len(raw) > OUTPUT_LIMIT_BYTES or returncode in (128 + signal.SIGXFSZ, 120):
-        return "printed too much"
-    if returncode in (128 + signal.SIGXCPU, 128 + signal.SIGKILL):
-        return "ran out of CPU time"
-    if "MemoryError" in raw:
-        return "used too much memory"
-    return ""
+    return SandboxResult(text, not ended and not reason, reason)

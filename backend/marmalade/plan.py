@@ -277,7 +277,6 @@ def notes(settings: Settings, situation: Situation) -> list[Note]:
         add(
             "code_tool",
             "info",
-            "Needs bubblewrap, which isn't available here. Calculations use the built-in "
-            "calculator instead.",
+            "The part that runs it is missing. Calculations use the built-in calculator instead.",
         )
     return found

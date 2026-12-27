@@ -46,7 +46,7 @@ Unless you choose an online model, everything runs on your machine. The backend 
 - **Research in parts.** Each question of a report is looked into in a conversation of its own, so what it reads doesn't crowd out the rest. Only the findings reach the one that writes, and its figures are checked against them.
 - **One source for every number.** The pages and the tools call the same code, so an answer can't disagree with the screen.
 - **Settings know about each other.** One plan is worked out from the settings, the model and the memory. The engine, the chat and the notes in Settings all follow it.
-- **Generated code runs sealed off.** The Python tool runs under bubblewrap with no files, no network and tight limits. Without bubblewrap it isn't offered.
+- **Generated code runs sealed off.** The Python tool runs in a Python built for WebAssembly, with no files, no network and tight limits. The build fetches it.
 - **The app never opens web pages itself.** The search service does, and only addresses you wrote or a search returned.
 - **Local checks, no CI for now.** `./check` runs every lint, type check and test on your machine.
 

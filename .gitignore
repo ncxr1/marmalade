@@ -7,6 +7,7 @@ __pycache__/
 
 # native app
 native/build/
+backend/wasi-python/
 
 # secrets and local data
 .env

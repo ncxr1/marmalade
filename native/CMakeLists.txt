@@ -7,7 +7,23 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-add_compile_options(-Wall -Wextra)
+if(NOT MSVC)
+  add_compile_options(-Wall -Wextra)
+endif()
+
+# The sealed Python that runs what the model writes (backend/marmalade/sandbox.py).
+set(WASI ${CMAKE_CURRENT_SOURCE_DIR}/../backend/wasi-python)
+if(NOT EXISTS ${WASI}/python.wasm)
+  set(ZIP ${CMAKE_CURRENT_BINARY_DIR}/wasi-python.zip)
+  file(DOWNLOAD https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.14.11/python-3.14.11-wasi_sdk-24.zip ${ZIP} STATUS GOT)
+  file(SHA256 ${ZIP} SUM)
+  if(SUM STREQUAL b14b2a33a64ab8b48cc21ab0fcc87d6164de8b60edb174d75a031ccea5112a81)
+    file(ARCHIVE_EXTRACT INPUT ${ZIP} DESTINATION ${WASI})
+  else()
+    message(WARNING "The sealed Python couldn't be fetched, so the model can't run code: ${GOT}")
+  endif()
+  file(REMOVE ${ZIP})
+endif()
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Network Quick QuickControls2 Test Widgets)
 qt_standard_project_setup(REQUIRES 6.8)
@@ -36,6 +52,7 @@ set(ASSETS ../assets/logo.svg ../assets/fonts/Inter-400.woff2 ../assets/fonts/In
 qt_add_resources(marmalade_ui "assets" PREFIX "/" BASE ../assets FILES ${ASSETS})
 
 qt_add_executable(marmalade src/main.cpp)
+set_target_properties(marmalade PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_libraries(marmalade PRIVATE marmalade_ui marmalade_uiplugin Qt6::QuickControls2 Qt6::Widgets)
 
 enable_testing()
