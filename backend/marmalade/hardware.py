@@ -33,6 +33,7 @@ def _gpu() -> tuple[int | None, int | None]:
     try:
         out = subprocess.run(
             [nvidia, "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=5,
@@ -92,7 +93,12 @@ def cards() -> list[Card]:
         return []
     try:
         out = subprocess.run(
-            [nvidia, "-q", "-x"], capture_output=True, text=True, timeout=5, check=True
+            [nvidia, "-q", "-x"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
         ).stdout
         report = ElementTree.fromstring(out)
     except (OSError, subprocess.SubprocessError, ElementTree.ParseError):

@@ -2,17 +2,21 @@
 """Talking to whatever runs the model, through the OpenAI-style API that engines and online
 services share. What differs between them is settled in wire.py."""
 
+import asyncio
+import json
 import re
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import Any, cast
 
 import anyio
 import httpx2
 
+from marmalade import config
 from marmalade import line as lines
 from marmalade.gguf import template_abilities
+from marmalade.secrets_store import write_private
 from marmalade.settings import is_local
 from marmalade.wire import (
     Delta,
@@ -287,22 +291,55 @@ async def _ask(target: Target) -> EngineInfo:
 
 
 _latest: tuple[Target, float, EngineInfo] | None = None
+_checking: asyncio.Task[EngineInfo] | None = None
+
+
+def _remember(target: Target, info: EngineInfo) -> None:
+    """Keep what an online service said for the next time Marmalade opens."""
+    said = {"url": target.url, "model": target.model, "info": asdict(info)}
+    write_private(config.data_dir() / "service.json", json.dumps(said))
+
+
+def _recall(target: Target) -> EngineInfo | None:
+    try:
+        said: Any = json.loads((config.data_dir() / "service.json").read_text("utf-8"))
+        if (said["url"], said["model"]) != (target.url, target.model):
+            return None
+        offers = tuple(Offer(**offer) for offer in said["info"].pop("offers"))
+        return EngineInfo(**said["info"], offers=offers)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+async def _ask_service(target: Target, again: bool = False) -> EngineInfo:
+    global _latest
+    info = await _ask(target)
+    if again and _latest and _latest[0] != target:  # another one was chosen in the meantime
+        return info
+    if info.online and (_latest is None or _latest[0] != target or _latest[2] != info):
+        _remember(target, info)
+    _latest = (target, time.monotonic() + (ASK_AGAIN if info.online else RETRY), info)
+    return info
 
 
 async def engine_info(target: Target) -> EngineInfo:
     """Whether the engine answers, which model it uses and what that model can do.
 
     The screen asks every few seconds. That is fine for an engine on this computer, but an online
-    service only gets the question once in a while.
+    service only gets the question once in a while. Nobody waits for it: what it said last holds
+    until the new answer is in.
     """
-    global _latest
+    global _latest, _checking
+    if _latest is None and not is_local(target.url) and (known := _recall(target)):
+        _latest = (target, 0, known)
     if is_local(target.url):
         info = await _ask(target)
-    elif _latest and _latest[0] == target and time.monotonic() < _latest[1]:
+    elif _latest and _latest[0] == target and (_latest[2].online or time.monotonic() < _latest[1]):
         info = _latest[2]
+        if time.monotonic() >= _latest[1] and (_checking is None or _checking.done()):
+            _checking = asyncio.create_task(_ask_service(target, again=True))
     else:
-        info = await _ask(target)
-        _latest = (target, time.monotonic() + (ASK_AGAIN if info.online else RETRY), info)
+        info = await _ask_service(target)
     learned = _lengths.get((target.url, info.model_id))
     if learned and learned < (info.context or learned + 1):
         return replace(info, context=learned)

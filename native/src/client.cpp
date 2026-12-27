@@ -8,12 +8,10 @@
 #include <QNetworkReply>
 #include <QQmlEngine>
 #include <QStandardPaths>
+#include <QTcpServer>
 #include <QTimer>
 #include <memory>
-#ifdef Q_OS_LINUX
-#include <csignal>
-#include <sys/prctl.h>
-#endif
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -42,15 +40,16 @@ Client::Client(QObject *parent) : QObject(parent)
     const QDir logs(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation));
     logs.mkpath(u"."_s);
     m_server.setStandardOutputFile(logs.filePath(u"marmalade.log"_s));
-#ifdef Q_OS_LINUX
-    // Even if the window is killed, the server stops with it.
-    m_server.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGTERM); });
-#endif
     connect(&m_server, &QProcess::errorOccurred, this, [this] {
         if (!m_ready)
             fail(u"Marmalade couldn't start. It needs uv, from docs.astral.sh/uv."_s);
     });
     connect(&m_server, &QProcess::finished, this, [this] { fail(u"Marmalade stopped. Close it and open it again."_s); });
+    // With the port free there is no server yet, and no reason to ask first.
+    if (QTcpServer free; free.listen(QHostAddress::LocalHost, port.toUShort())) {
+        free.close();
+        begin();
+    }
     look();
 }
 
@@ -58,7 +57,7 @@ Client::~Client()
 {
     m_server.disconnect(this);
     if (m_server.state() != QProcess::NotRunning) {
-        m_server.terminate();
+        m_server.closeWriteChannel(); // which tells it to stop
         if (!m_server.waitForFinished(8000))
             m_server.kill();
         m_server.waitForFinished(1000);
@@ -70,6 +69,17 @@ void Client::fail(const QString &problem)
     m_ready = false;
     m_problem = problem;
     emit stateChanged();
+}
+
+void Client::begin()
+{
+    if (std::exchange(m_begun, true))
+        return;
+    QString uv = QStandardPaths::findExecutable(u"uv"_s, {QDir::home().filePath(u".local/bin"_s)});
+    if (uv.isEmpty())
+        uv = QStandardPaths::findExecutable(u"uv"_s);
+    m_server.start(uv.isEmpty() ? u"uv"_s : uv,
+                   {u"run"_s, u"python"_s, u"-m"_s, u"marmalade"_s, u"--window"_s, u"--port"_s, m_home.section(u':', -1)});
 }
 
 void Client::look()
@@ -85,16 +95,8 @@ void Client::look()
         }
         if (!m_problem.isEmpty())
             return;
-        if (m_looks++ == 0) { // nothing is running yet
-            const QString here = QDir::home().filePath(u".local/bin"_s);
-            QString uv = QStandardPaths::findExecutable(u"uv"_s, {here});
-            if (uv.isEmpty())
-                uv = QStandardPaths::findExecutable(u"uv"_s);
-            m_server.start(uv.isEmpty() ? u"uv"_s : uv,
-                           {u"run"_s, u"uvicorn"_s, u"marmalade.main:app"_s, u"--host"_s, u"127.0.0.1"_s, u"--port"_s,
-                            m_home.section(u':', -1)});
-        }
-        QTimer::singleShot(200, this, &Client::look);
+        begin();
+        QTimer::singleShot(20, this, &Client::look);
     });
 }
 

@@ -9,6 +9,8 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 
+#include "client.h"
+
 Q_IMPORT_QML_PLUGIN(MarmaladePlugin)
 
 int main(int argc, char **argv)
@@ -32,15 +34,17 @@ int main(int argc, char **argv)
     clicks.setSocketOptions(QLocalServer::UserAccessOption);
     clicks.listen(name);
 
+    QQuickStyle::setStyle(QStringLiteral("Basic")); // every control is drawn by Marmalade
+    QQmlApplicationEngine engine;
+    engine.singletonInstance<Client *>("Marmalade", "Client"); // the server starts while the window is made
+
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Inter-400.woff2"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Inter-700.woff2"));
     QFont font(QStringLiteral("Inter"));
     font.setPixelSize(14);
     QApplication::setFont(font);
-    QQuickStyle::setStyle(QStringLiteral("Basic")); // every control is drawn by Marmalade
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
 
-    QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("Marmalade", "Main");
     QObject::connect(&clicks, &QLocalServer::newConnection, &app, [&] {

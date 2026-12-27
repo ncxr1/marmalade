@@ -44,6 +44,8 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def closed(*_: Any, **__: Any) -> None:
         raise httpx2.ConnectError("A test tried to reach the internet")
 
+    monkeypatch.setattr(engine, "_latest", None)
+    monkeypatch.setattr(engine, "_checking", None)
     for module in (websearch, library, backup, calendar):
         monkeypatch.setattr(module, "httpx2", Offline(closed))
     monkeypatch.setattr(websearch, "_offers", {})

@@ -536,7 +536,7 @@ def notices(conn: sqlite3.Connection, day: date | None = None) -> list[Notice]:
             kind="duplicate",
             merchant=r["merchant"],
             text=f"{r['merchant']} charged {money(r['amount'], currency)} twice on "
-            f"{date.fromisoformat(r['date']):%B %-d}.",
+            f"{date.fromisoformat(r['date']):%B} {date.fromisoformat(r['date']).day}.",
         )
         for r in rows
     ]

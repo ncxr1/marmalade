@@ -9,7 +9,10 @@ log=${XDG_STATE_HOME:-$HOME/.local/state}/marmalade-build.log
 
 # Does nothing when nothing changed.
 build() {
-  cmake -S "$native" -B "$native/build" -G Ninja && cmake --build "$native/build" --target marmalade
+  if [ -x "$native/build/marmalade" ] && [ -z "$(find "$native" "$here/assets" -path "$native/build" -prune -o -newer "$native/build/marmalade" -print -quit)" ]; then
+    return
+  fi
+  cmake -S "$native" -B "$native/build" -G Ninja && cmake --build "$native/build" --target marmalade && touch "$native/build/marmalade"
 }
 
 if [ "${1:-}" = install ]; then

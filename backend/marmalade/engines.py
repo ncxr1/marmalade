@@ -7,7 +7,6 @@ starting a new one waits for the old one to exit first.
 
 import os
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -22,6 +21,9 @@ from marmalade.config import data_dir, engine_url
 from marmalade.gguf import model_facts
 from marmalade.plan import EnginePlan, Model, away, plan_engine
 
+WINDOWS = sys.platform == "win32"
+SERVER = "llama-server.exe" if WINDOWS else "llama-server"
+LIBRARIES = "PATH" if WINDOWS else "LD_LIBRARY_PATH"  # where programs look for their libraries
 STOP_TIMEOUT = 20.0
 
 
@@ -107,12 +109,12 @@ def find_llama() -> LlamaBuild | None:
     root = data_dir() / "engines" / "llama.cpp"
     cuda = root / "cuda"
     for folder in sorted(cuda.glob("llama-*"), reverse=True) if cuda.is_dir() else []:
-        binary = folder / "llama-server"
+        binary = folder / SERVER
         if binary.is_file():
             runtimes = [p for p in cuda.glob("cudart-*") if p.is_dir()]
             return LlamaBuild(binary, [*runtimes, folder], "CUDA")
     for folder in sorted(root.glob("llama-*"), reverse=True) if root.is_dir() else []:
-        binary = folder / "llama-server"
+        binary = folder / SERVER
         if binary.is_file():
             return LlamaBuild(binary, [folder], "Vulkan")
     return None
@@ -195,7 +197,7 @@ def stop() -> None:
         try:
             process.wait(timeout=STOP_TIMEOUT)
         except subprocess.TimeoutExpired:
-            process.send_signal(signal.SIGKILL)
+            process.kill()
             process.wait(timeout=5)
 
 
@@ -256,12 +258,13 @@ def start(model_file: str | None = None) -> EnginePlan:
 
         environment = dict(os.environ)
         libraries = [str(path) for path in build.libraries]
-        if environment.get("LD_LIBRARY_PATH"):
-            libraries.append(environment["LD_LIBRARY_PATH"])
-        environment["LD_LIBRARY_PATH"] = ":".join(libraries)
+        if environment.get(LIBRARIES):
+            libraries.append(environment[LIBRARIES])
+        environment[LIBRARIES] = os.pathsep.join(libraries)
         with open(log_path(), "wb") as log:
             _process = subprocess.Popen(
                 _command(build, model, plan, port),
+                stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 env=environment,

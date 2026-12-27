@@ -41,7 +41,8 @@ signals:
 private:
     void answer(QNetworkReply *reply, const QJSValue &done);
     QNetworkReply *send(const QString &method, const QString &path, const QVariant &body);
-    void look(); // whether the server answers yet
+    void begin(); // starts the server
+    void look(); // whether it answers yet
     void fail(const QString &problem);
     QNetworkAccessManager m_network;
     QProcess m_server;
@@ -49,5 +50,5 @@ private:
     QString m_home;
     QString m_problem;
     bool m_ready = false;
-    int m_looks = 0;
+    bool m_begun = false;
 };
