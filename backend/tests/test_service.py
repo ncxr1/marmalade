@@ -1,18 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """An online service: its key, its models and what it is told. A small server stands in for it."""
 
+import asyncio
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from marmalade import engine, engine_key, plan, secrets_store, settings, wire
+from marmalade import engine, engine_key, line, plan, secrets_store, settings, websearch, wire
 from marmalade.settings import Settings
+from marmalade.wire import Request, Target
 from tests.test_chat import new_conversation, read_events
 
 KEY = "test-0123456789"
@@ -32,6 +36,8 @@ class Service:
         self.asked: list[dict[str, Any]] = []  # the chat requests it got
         self.lists = 0  # how often it was asked for its models
         self.busy = 0  # how many more requests it turns away
+        self.most = 0  # how many it answers at once, if it matters
+        self.now = self.turned_down = 0
 
 
 @pytest.fixture
@@ -66,11 +72,24 @@ def service(client: TestClient) -> Iterator[Service]:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.refused():
                 return
+            if self.path.endswith("/web_search") and not body:
+                self.answer(422, '{"error": "query is missing"}')
+                return
+            if state.most and state.now >= state.most:
+                state.turned_down += 1
+                self.answer(429, '{"error": {"message": "too many at once"}}')
+                return
             if state.busy:
                 state.busy -= 1
                 self.answer(429, '{"error": {"message": "slow down"}}')
                 return
             state.asked.append(body)
+            state.now += 1
+            time.sleep(0.15 if state.most else 0)
+            state.now -= 1
+            if self.path.endswith("/web_search"):
+                self.answer(200, '{"results": [{"title": "A", "url": "https://a.example"}]}')
+                return
             self.answer(
                 200,
                 'data: {"choices":[{"delta":{"content":"Hello."}}]}\n\ndata: [DONE]\n\n',
@@ -141,6 +160,35 @@ def test_a_busy_service_is_tried_again(
     assert "done" in ask(client)
     service.busy = 3
     assert "too many requests" in ask(client)["error"]["message"]
+
+
+def test_questions_wait_their_turn_when_a_service_only_takes_a_few(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engine, "BUSY_WAITS", ())
+    monkeypatch.setattr(line, "LOOK", 0.01)
+    service.most = 2
+    asked = Request(Target(service.url, "Big-One", KEY), [], 0.3, None, 100, [], False)
+
+    async def one() -> str:
+        return "".join([delta.content async for delta in engine.stream_chat(asked)])
+
+    monkeypatch.setattr(websearch, "httpx2", httpx2)
+    monkeypatch.setattr(websearch, "is_local", lambda _: False)
+    online = Settings(engine_source="external", web_search=True)
+    own = websearch.services(online, asked.target)[0]
+    assert own.id == "own"
+    monkeypatch.setattr(websearch, "BUSY_WAITS", ())
+
+    async def look() -> str:
+        found, _ = await asyncio.to_thread(websearch.search, [own], "x")
+        return found[0].title
+
+    async def all_at_once() -> list[str]:
+        return await asyncio.gather(*(one() for _ in range(5)), *(look() for _ in range(5)))
+
+    assert asyncio.run(all_at_once()) == ["Hello."] * 5 + ["A"] * 5
+    assert service.turned_down <= 12  # it learns how many go at once
 
 
 def test_an_online_service_is_not_asked_every_few_seconds(

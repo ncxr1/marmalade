@@ -34,6 +34,7 @@ Json = dict[str, Any]
 cipher: Any = sqlcipher3
 SHOWN_ROWS = 500  # on screen
 QUERY_SECONDS = 5.0
+QUESTIONS = 8  # that can be researched at once
 
 
 class ToolError(Exception):
@@ -1051,8 +1052,34 @@ def _get_data(args: Json, setup: Setup) -> Result:
     return Result(head + shown, {"type": "calc", "text": f"{provider}/{capability}, used {paid}"})
 
 
+def _research(args: Json, _setup: Setup) -> Result:
+    """Only settles the questions. They are looked into by the researchers in research.py."""
+    given = args.get("questions")
+    if isinstance(given, str):
+        given = given.splitlines()
+    listed = cast(list[Any], given) if isinstance(given, list) else []
+    # Some models wrap each one in an object of its own.
+    plain = [
+        " ".join(map(str, cast(Json, q).values())) if isinstance(q, dict) else q for q in listed
+    ]
+    questions = [text for q in plain if (text := str(q).strip(" -\n"))]
+    if not questions:
+        raise ToolError("Give questions as a list, each a whole question.")
+    if len(questions) > QUESTIONS:
+        raise ToolError(f"At most {QUESTIONS} at a time. Join the ones that belong together.")
+    args["questions"] = questions
+    return Result("")
+
+
 def _text(value: str) -> Json:
     return {"type": "string", "description": value}
+
+
+def _named(args: Json) -> str:
+    """The symbols a call is about, however they were given."""
+    given = args.get("symbols") or args.get("symbol") or ""
+    named = ", ".join(map(str, cast(list[Any], given))) if isinstance(given, list) else str(given)
+    return re.sub(r"[\[\]\"']", "", named)
 
 
 PART = {"type": "integer", "description": "Which part of a long result to read, 1 if not said"}
@@ -1141,7 +1168,7 @@ MARKET = [
         "Current price and today's change for stocks, ETFs, funds or crypto.",
         {"symbols": _text("Ticker symbols, for example AAPL, VTI")},
         _quote,
-        lambda a: f"Checking the price of {a.get('symbols') or a.get('symbol') or ''}",
+        lambda a: f"Checking the price of {_named(a)}",
         ("symbols",),
     ),
     Tool(
@@ -1151,7 +1178,7 @@ MARKET = [
         "earnings date and what it does. With several companies it also gives their averages.",
         {"symbols": _text(f"Up to {SYMBOLS} ticker symbols, for example AAPL, VTI")},
         _details,
-        lambda a: f"Looking up {a.get('symbols') or a.get('symbol') or ''}",
+        lambda a: f"Looking up {_named(a)}",
         ("symbols",),
     ),
     Tool(
@@ -1170,7 +1197,7 @@ MARKET = [
             "period": {"type": "string", "enum": list(market.RANGES)},
         },
         _price_history,
-        lambda a: f"Getting past prices of {a.get('symbols') or a.get('symbol') or ''}",
+        lambda a: f"Getting past prices of {_named(a)}",
         ("symbols",),
     ),
     Tool(
@@ -1190,7 +1217,7 @@ MARKET = [
             "years": {"type": "integer", "description": "Whole years to go back, 5 if not said"},
         },
         _dividends,
-        lambda a: f"Getting dividends paid by {a.get('symbols') or a.get('symbol') or ''}",
+        lambda a: f"Getting dividends paid by {_named(a)}",
         ("symbols",),
     ),
     Tool(
@@ -1289,6 +1316,24 @@ LIBRARY = [
 ]
 
 
+RESEARCH = Tool(
+    "research",
+    "Have several questions researched at the same time, each by its own researcher who searches, "
+    "reads and looks things up at length. Gives back their findings with figures, dates and links.",
+    {
+        "questions": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Whole questions. A researcher sees only their own, so each names the "
+            "company, place, product and period it is about, and what to bring back",
+        }
+    },
+    _research,
+    lambda a: "Researching",
+    ("questions",),
+)
+
+
 def available(abilities: Abilities, finance: bool = True, files: bool = False) -> dict[str, Tool]:
     """The tools the current settings allow in a chat. `files` is whether its project has any."""
     tools = [*OWN] if finance else []
@@ -1303,6 +1348,15 @@ def available(abilities: Abilities, finance: bool = True, files: bool = False) -
     if abilities.web:
         tools += WEB
     return {tool.name: tool for tool in tools}
+
+
+def for_research(tools: dict[str, Tool]) -> tuple[dict[str, Tool], dict[str, Tool]]:
+    """The tools of whoever writes a report, and those of the researchers. The writer only works
+    things out, so that everything else is really researched."""
+    sums = {tool.name: tool for tool in OWN if tool.name == "calculate"}
+    writer = {n: t for n, t in tools.items() if n in ("run_python", "value_company")}
+    theirs = {n: t for n, t in tools.items() if n != "value_company"}
+    return {RESEARCH.name: RESEARCH, **sums, **writer}, {**sums, **theirs}
 
 
 def compact(value: Any) -> str:

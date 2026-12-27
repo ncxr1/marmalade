@@ -43,6 +43,7 @@ Unless you choose an online model, everything runs on your machine. The backend 
 - **One port, on this computer only.** Fewer moving parts, and nothing to expose.
 - **Streaming with SSE.** Replies only flow one way, from server to window, so server-sent events are enough. WebSockets would add complexity for no gain.
 - **Read-only SQL for the model.** The model can look things up in your data but can't change it. It only sees a few views, without hidden accounts, and SQLite itself refuses anything but reading.
+- **Research in parts.** Each question of a report is looked into in a conversation of its own, so what it reads doesn't crowd out the rest. Only the findings reach the one that writes, and its figures are checked against them.
 - **One source for every number.** The pages and the tools call the same code, so an answer can't disagree with the screen.
 - **Settings know about each other.** One plan is worked out from the settings, the model and the memory. The engine, the chat and the notes in Settings all follow it.
 - **Generated code runs sealed off.** The Python tool runs under bubblewrap with no files, no network and tight limits. Without bubblewrap it isn't offered.

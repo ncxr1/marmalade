@@ -129,14 +129,19 @@ def test_a_chosen_service_is_the_only_one(web: Web) -> None:
     assert ids(chosen) == ["free"]  # its key is gone
 
 
-def test_the_next_service_answers_when_one_cannot(web: Web) -> None:
+def test_the_next_service_answers_when_one_cannot(
+    web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
     engine_key.save("https://api.search.tinyfish.ai", "fish-key")
     web.refuse = {"https://api.search.tinyfish.ai": 429}
     using = websearch.services(settings.Settings(web_search=True), Target("http://127.0.0.1:9/v1"))
     assert websearch.search(using, "x")[1].id == "free"
     web.refuse["https://mcp.exa.ai"] = 500
+    monkeypatch.setattr(websearch, "BUSY_WAITS", (0.0, 0.0))
+    web.asked.clear()
     with pytest.raises(websearch.SearchProblem, match="too many searches.*500"):
         websearch.search(using, "x")
+    assert len(web.asked) == 4  # only the busy one is tried again
 
 
 def test_a_key_only_goes_to_its_own_service(web: Web) -> None:

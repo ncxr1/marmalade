@@ -168,6 +168,7 @@ MIGRATIONS = [
         UNIQUE (project_id, name)
     );
     """,
+    "ALTER TABLE conversations ADD COLUMN research INTEGER NOT NULL DEFAULT 0;",
 ]
 
 _opening = threading.Lock()

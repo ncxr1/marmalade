@@ -5,9 +5,9 @@ it has what it needs."""
 import difflib
 import json
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import anyio.to_thread
 
@@ -29,6 +29,8 @@ CORRECT_IT = (
     "tool. If a figure is your own assumption or example, mark it as yours right beside it. Then "
     "write the whole answer again, and don't mention this check or apologize."
 )
+STUCK = 400  # characters that are the same few words over and over
+UNIT = 60  # how long those few words may be
 SHORTEST = 2048  # tokens; a model that follows less than this can't hold a conversation
 
 
@@ -54,8 +56,12 @@ class Turn:
     thinking: bool | None
     context: int
     tools_in_text: bool = False
+    given: list[str] = field(default_factory=list[str])  # what the user wrote and earlier results
     said: list[figures.Said] = field(default_factory=list[figures.Said])  # its earlier answers
     check: bool = True  # whether its figures are checked against what was looked up
+    long: bool = False  # whether it writes a whole report
+    second_try: bool = True  # whether an answer with figures from nowhere goes back to it
+    crew: "Crew | None" = None  # who looks into the parts of a report
 
     # Filled in while it runs, so a stopped answer can still be saved.
     content: str = ""
@@ -65,6 +71,12 @@ class Turn:
 
 
 Stream = Callable[[Request], AsyncIterator[Delta]]
+
+
+class Crew(Protocol):
+    """Those who look into the questions of a research step. They fill it in as they go."""
+
+    def work(self, step: Json, turn: Turn, stream: Stream) -> AsyncGenerator[Event]: ...
 
 
 def tokens(value: Any) -> int:
@@ -77,8 +89,8 @@ def result_room(context: int) -> int:
     return int(context * 0.25 * CHARS_PER_TOKEN)
 
 
-def reply_room(context: int, thinking: bool | None) -> int:
-    most = 16384 if context >= 131072 else 8192 if thinking else 4096
+def reply_room(context: int, thinking: bool | None, long: bool = False) -> int:
+    most = 16384 if context >= 131072 else 8192 if thinking or long else 4096
     return max(512, min(most, context // (3 if thinking else 4)))
 
 
@@ -124,6 +136,21 @@ def past(role: str, content: str, steps: list[Json], keep_steps: bool) -> list[J
         *({"role": "tool", "tool_call_id": s["id"], "content": s["result"]} for s in done),
         *([{"role": role, "content": content}] if content else []),
     ]
+
+
+def unstuck(text: str) -> str | None:
+    """What an answer said before it got stuck repeating itself, or None if it didn't."""
+    tail = text[-STUCK:]
+    if len(tail) < STUCK or not re.search(r"\w", tail):
+        return None
+    unit = next((n for n in range(1, UNIT + 1) if tail[n:] == tail[:-n]), 0)
+    if not unit:
+        return None
+    start = len(text) - STUCK
+    while start and text[start - 1] == text[start - 1 + unit]:
+        start -= 1
+    whole, _, _ = text[:start].rpartition("\n")  # the line it got stuck in makes no sense
+    return whole.rstrip()
 
 
 @dataclass
@@ -202,11 +229,21 @@ def _label(call: Call, tools: dict[str, Tool]) -> str:
         return tool.label({})
 
 
+def results(steps: list[Json]) -> list[str]:
+    """What was looked up. Findings aren't, as a model wrote those."""
+    return [str(s["result"]) for s in steps if s.get("ok") and not s.get("parts")]
+
+
+def findings(steps: list[Json]) -> list[figures.Said]:
+    """What research brought back, each with the figures in it that couldn't be traced."""
+    parts = [part for step in steps for part in cast(list[Json], step.get("parts") or [])]
+    return [(str(part["result"]), part["missing"]) for part in parts if part["ok"]]
+
+
 def _untraced(turn: Turn) -> list[str]:
     """The figures in the answer that nothing looked up or written by the user accounts for."""
-    sources = [str(s["result"]) for s in turn.steps if s["ok"]]
-    sources += [str(m["content"]) for m in turn.history if m["role"] != "assistant"]
-    return figures.unmatched(turn.content, sources, turn.said)
+    sources, said = turn.given + results(turn.steps), turn.said + findings(turn.steps)
+    return figures.unmatched(turn.content, sources, said)
 
 
 def _unknown_links(turn: Turn) -> list[str]:
@@ -238,11 +275,19 @@ def _aside(turn: Turn) -> Event:
     return Event("aside", {"content": said})
 
 
+async def _end(replies: AsyncIterator[Delta]) -> None:
+    """Stop listening, so the service needn't go on."""
+    close: Callable[[], Awaitable[None]] | None = getattr(replies, "aclose", None)
+    if close:
+        await close()
+
+
 async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
     schemas = [tool.schema() for tool in turn.tools.values()]
 
     def room(context: int) -> int:
-        return context - reply_room(context, turn.thinking) - (tokens(schemas) if schemas else 0)
+        reply = reply_room(context, turn.thinking, turn.long)
+        return context - reply - (tokens(schemas) if schemas else 0)
 
     messages: list[Json] = [{"role": "system", "content": turn.system}, *turn.history]
     seen: set[str] = set()
@@ -250,7 +295,7 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
     failures = round_number = 0
     while True:
         may_call = bool(schemas) and round_number < turn.rounds and failures < 3
-        reply = reply_room(turn.context, turn.thinking)
+        reply = reply_room(turn.context, turn.thinking, turn.long)
         messages, trimmed = fit(messages, room(turn.context))
         if trimmed and not told_trimmed:
             told_trimmed = True
@@ -262,8 +307,10 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
         parts: dict[int, Call] = {}
         cut_off = False
         thoughts = source = ""
+        looked: int = 0
+        reply_parts: AsyncIterator[Delta] = stream(request)
         try:
-            async for delta in stream(request):
+            async for delta in reply_parts:
                 for part in delta.tools:
                     call = parts.setdefault(part.index, Call())
                     call.id = part.id or call.id
@@ -279,6 +326,14 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
                     thoughts, source = thoughts + delta.reasoning, delta.source or source
                     data = {"content": delta.content, "reasoning": delta.reasoning}
                     yield Event("delta", data)
+                if len(turn.content) + len(thoughts) - looked > STUCK // 2:
+                    looked = len(turn.content) + len(thoughts)
+                    before: str | None = unstuck(turn.content or thoughts)
+                    if before is not None:
+                        turn.content = before if turn.content else ""
+                        cut_off = True
+                        break
+            await _end(reply_parts)
         except TooLong as error:
             # It follows less than it says, or it counts differently. Leave more out and go on.
             shorter = min(error.limit or turn.context, turn.context * 3 // 4)
@@ -318,6 +373,9 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
                 step = await _use(call, turn, seen)
                 step["label"] = label
                 turn.steps.append(step)
+                if turn.crew and step["ok"] and step["name"] == "research":
+                    async for event in turn.crew.work(step, turn, stream):
+                        yield event
                 worked = worked or step["ok"]
                 messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": step["result"]}
@@ -330,7 +388,8 @@ async def run(turn: Turn, stream: Stream) -> AsyncGenerator[Event]:
             round_number = turn.rounds
             messages.append({"role": "user", "content": ANSWER_NOW})
             continue
-        if may_call and not sent_back and not cut_off and (objection := _objection(turn)):
+        again = turn.second_try and may_call and not sent_back and not cut_off
+        if again and (objection := _objection(turn)):
             sent_back = True
             answer: Json = {"role": "assistant", "content": turn.content.strip()}
             if source:

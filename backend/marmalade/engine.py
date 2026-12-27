@@ -11,6 +11,7 @@ from typing import Any, cast
 import anyio
 import httpx2
 
+from marmalade import line as lines
 from marmalade.gguf import template_abilities
 from marmalade.settings import is_local
 from marmalade.wire import (
@@ -93,11 +94,14 @@ async def stream_chat(request: Request) -> AsyncIterator[Delta]:
     names = {str(tool["function"]["name"]) for tool in request.tools}
     waits = iter(BUSY_WAITS)
     timeout = httpx2.Timeout(connect=10, read=600, write=60, pool=10)
+    line, inside = lines.at(target.url), False
     try:
         async with httpx2.AsyncClient(timeout=timeout, headers=target.headers()) as client:
             while True:
                 body = write(request, manner)
                 wait: float | None = None
+                await line.enter()
+                inside = True
                 async with client.stream(
                     "POST", f"{target.url}/chat/completions", json=body
                 ) as response:
@@ -120,10 +124,16 @@ async def stream_chat(request: Request) -> AsyncIterator[Delta]:
                     else:
                         said = (await response.aread()).decode(errors="replace")
                         if status in BUSY:
+                            inside = False
+                            if line.leave(turned_down=True):
+                                continue
                             wait = next(waits, None)
                             asked = response.headers.get("retry-after", "")
                             if wait is not None and re.fullmatch(r"\d+(\.\d+)?", asked):
                                 wait = max(wait, float(asked))
+                if inside:
+                    inside = False
+                    line.leave()
                 if wait is not None and wait <= LONGEST_WAIT:
                     await anyio.sleep(wait)
                     continue
@@ -133,6 +143,9 @@ async def stream_chat(request: Request) -> AsyncIterator[Delta]:
                 manner = changed
     except httpx2.HTTPError as error:
         raise EngineError(_unreachable(target)) from error
+    finally:
+        if inside:
+            line.leave()
 
 
 def learn_length(target: Target, length: int) -> None:

@@ -30,6 +30,7 @@ class Conversation(BaseModel):
     mode: str
     place: str
     project_id: str | None
+    research: bool  # whether its questions get a researched report
     created_at: str
     updated_at: str
 
@@ -51,18 +52,19 @@ def create_conversation(
     mode: Mode = "chat",
     place: Place = "",
     project_id: str | None = None,
+    research: bool = False,
 ) -> Conversation:
     conversation_id = uuid.uuid4().hex
     now = _now()
     with conn:
         conn.execute(
-            "INSERT INTO conversations (id, title, mode, place, project_id, created_at, "
-            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (conversation_id, DEFAULT_TITLE, mode, place, project_id, now, now),
+            "INSERT INTO conversations (id, title, mode, place, project_id, research, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (conversation_id, DEFAULT_TITLE, mode, place, project_id, research, now, now),
         )
     return Conversation(
         id=conversation_id, title=DEFAULT_TITLE, mode=mode, place=place, project_id=project_id,
-        created_at=now, updated_at=now,
+        research=research, created_at=now, updated_at=now,
     )  # fmt: skip
 
 
@@ -108,13 +110,17 @@ def get_messages(conn: sqlite3.Connection, conversation_id: str) -> list[Message
 
 
 def change_conversation(
-    conn: sqlite3.Connection, conversation_id: str, title: str | None, mode: Mode | None
+    conn: sqlite3.Connection,
+    conversation_id: str,
+    title: str | None = None,
+    mode: Mode | None = None,
+    research: bool | None = None,
 ) -> bool:
     with conn:
         cursor = conn.execute(
-            "UPDATE conversations SET title = coalesce(?, title), mode = coalesce(?, mode) "
-            "WHERE id = ?",
-            (title, mode, conversation_id),
+            "UPDATE conversations SET title = coalesce(?, title), mode = coalesce(?, mode), "
+            "research = coalesce(?, research) WHERE id = ?",
+            (title, mode, research, conversation_id),
         )
     return cursor.rowcount > 0
 

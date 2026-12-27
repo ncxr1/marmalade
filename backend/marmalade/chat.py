@@ -12,12 +12,13 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from marmalade import agent, engines, files, projects, state, store, websearch
+from marmalade import agent, engines, files, projects, research, state, store, websearch
 from marmalade.db import connect
 from marmalade.engine import stream_chat
 from marmalade.money.accounts import today
-from marmalade.prompts import system_prompt
-from marmalade.tools import Setup, available
+from marmalade.prompts import Role, system_prompt
+from marmalade.settings import is_local
+from marmalade.tools import Setup, available, for_research
 from marmalade.wire import EngineError
 
 router = APIRouter(prefix="/api")
@@ -28,6 +29,7 @@ class NewConversation(BaseModel):
     mode: store.Mode = "chat"
     place: store.Place = ""
     project_id: str | None = None
+    research: bool = False
 
 
 class NewMessage(BaseModel):
@@ -39,6 +41,7 @@ class Change(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     mode: store.Mode | None = None
     project_id: str | None = None  # "" takes it out of its project
+    research: bool | None = None
 
 
 def _need_project(conn: sqlite3.Connection, project_id: str | None) -> None:
@@ -66,7 +69,9 @@ def create_conversation(body: NewConversation | None = None) -> store.Conversati
     body = body or NewConversation()
     with closing(connect()) as conn:
         _need_project(conn, body.project_id)
-        return store.create_conversation(conn, body.mode, body.place, body.project_id)
+        return store.create_conversation(
+            conn, body.mode, body.place, body.project_id, body.research
+        )
 
 
 @router.get("/conversations/{conversation_id}")
@@ -83,7 +88,7 @@ def change_conversation(conversation_id: str, body: Change) -> store.Conversatio
     title = body.title.strip() if body.title else None
     with closing(connect()) as conn:
         _need_project(conn, body.project_id)
-        store.change_conversation(conn, conversation_id, title or None, body.mode)
+        store.change_conversation(conn, conversation_id, title or None, body.mode, body.research)
         if body.project_id is not None:
             store.move_conversation(conn, conversation_id, body.project_id or None)
         found = store.get_conversation(conn, conversation_id)
@@ -118,20 +123,38 @@ async def _prepare(conversation_id: str) -> agent.Turn:
             raise EngineError("This chat was deleted.")
         project = conversation.project_id
         kept = [file.name for file in files.listed(conn, project)] if project else []
-        prompt = system_prompt(
-            conn, conversation.mode, conversation.place, now.settings, now.abilities, today(),
-            projects.find(conn, project) if project else None, kept,
-        )  # fmt: skip
+        space = projects.find(conn, project) if project else None
+
+        def told(role: Role) -> str:
+            return system_prompt(
+                conn, conversation.mode, conversation.place, now.settings, now.abilities, today(),
+                space, kept, role,
+            )  # fmt: skip
+
+        prompt = told("writer" if conversation.research else "assistant")
+        theirs = told("researcher") if conversation.research else ""
     finance = conversation.mode == "finance"
     context = now.abilities.context
     history = _history(conversation.messages)
     # Its own answers don't count: an address in one may be made up.
     shown = [str(m["content"]) for m in history if m["role"] != "assistant"]
+    replies = [m for m in conversation.messages if m.role == "assistant"]
+    given = [m.content for m in conversation.messages if m.role == "user"]
+    given += [text for m in replies[-KEEP_STEPS:] for text in agent.results(m.steps)]
+    tools = available(now.abilities, finance, bool(kept))
+    crew = None
+    if conversation.research:
+        if not tools:
+            raise EngineError("Research needs somewhere to look. Turn on Web or Finance.")
+        tools, others = for_research(tools)
+        # A model on this computer would only get slower with several questions at once.
+        alone = now.settings.engine_source == "managed" or is_local(now.target.url)
+        crew = research.Researchers(theirs, others, 1 if alone else research.TOGETHER)
     return agent.Turn(
         target=now.target,
         system=prompt,
         history=history,
-        tools=available(now.abilities, finance, bool(kept)),
+        tools=tools,
         setup=Setup(
             now.abilities,
             rows=60 if context >= 16384 else 25,
@@ -141,16 +164,18 @@ async def _prepare(conversation_id: str) -> agent.Turn:
             library=now.library,
             project=project,
         ),
-        check=finance,
+        check=finance or conversation.research,
+        long=conversation.research,
+        crew=crew,
+        given=given,
         rounds=now.settings.tool_rounds,
         temperature=now.settings.temperature,
         thinking=None if now.engine.thinking is False else now.abilities.thinking,
         tools_in_text=not now.abilities.tools,
         context=context,
         said=[
-            (m.content, (m.figures or {}).get("missing", []))
-            for m in conversation.messages
-            if m.role == "assistant"
+            *((m.content, (m.figures or {}).get("missing", [])) for m in replies),
+            *(said for m in replies for said in agent.findings(m.steps)),
         ],
     )
 
@@ -225,7 +250,7 @@ def send_message(conversation_id: str, body: NewMessage) -> StreamingResponse:
             store.DEFAULT_TITLE,
             _title_from(conversation.messages[0].content) if conversation.messages else "",
         ):
-            store.change_conversation(conn, conversation_id, _title_from(body.content), None)
+            store.change_conversation(conn, conversation_id, _title_from(body.content))
     return _stream(conversation_id)
 
 

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 
 from marmalade import engine_key
+from marmalade import line as lines
 from marmalade.settings import Settings, is_local
 from marmalade.wire import Json, Target
 
@@ -21,11 +22,16 @@ RESULTS = 6
 AGENT = {"User-Agent": "Marmalade"}
 LINK = re.compile(r"https?://[^\s<>\"'`|\\^{}]+")
 CODE = re.compile(r"```.*?```|`[^`]*`", re.DOTALL)
+BUSY_WAITS = (2.0, 5.0, 10.0)  # seconds between tries when every service is too busy
 PICTURE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 
 class SearchProblem(Exception):
     """The web couldn't be searched or read. The message is meant for the user."""
+
+
+class TooBusy(SearchProblem):
+    """The service takes no more searches for the moment."""
 
 
 @dataclass(frozen=True)
@@ -59,24 +65,32 @@ def _refused(service: Service, status: int) -> SearchProblem:
     if status in (402, 432, 433):
         return SearchProblem(f"{service.name} says what your plan includes is used up.")
     if status == 429:
-        return SearchProblem(f"{service.name} says there are too many searches right now.")
+        return TooBusy(f"{service.name} says there are too many searches right now.")
     return SearchProblem(f"{service.name} answered with an error ({status}).")
 
 
 def ask(
     service: Service, method: str, url: str, headers: Json, body: Json | None = None,
-    params: Json | None = None, seconds: float = 40,
+    params: Json | None = None, seconds: float = 20,
 ) -> httpx2.Response:  # fmt: skip
     """One request to a service. Raises SearchProblem for anything but a good answer."""
-    try:
-        reply = httpx2.request(
-            method, url, headers={**AGENT, **headers}, json=body, params=params, timeout=seconds
-        )
-    except httpx2.HTTPError as error:
-        raise SearchProblem(f"{service.name} couldn't be reached.") from error
-    if reply.status_code != 200:
-        raise _refused(service, reply.status_code)
-    return reply
+    line = lines.at(service.home)
+    while True:
+        line.enter_in_thread()
+        turned_down = False
+        try:
+            reply = httpx2.request(
+                method, url, headers={**AGENT, **headers}, json=body, params=params, timeout=seconds
+            )
+            turned_down = reply.status_code == 429
+        except httpx2.HTTPError as error:
+            raise SearchProblem(f"{service.name} couldn't be reached.") from error
+        finally:
+            others = line.leave(turned_down)
+        if reply.status_code == 200:
+            return reply
+        if not (turned_down and others):
+            raise _refused(service, reply.status_code)
 
 
 def _items(value: Any) -> list[Json]:
@@ -346,14 +360,22 @@ def unknown(text: str, seen: set[str]) -> list[str]:
 def _first_answer[T](
     using: list[Service], job: Callable[[Service], T], empty: str
 ) -> tuple[T, Service]:
-    problems: list[str] = []
-    for service in using:
-        try:
-            if answer := job(service):
-                return answer, service
-        except SearchProblem as problem:
-            problems.append(str(problem))
-    raise SearchProblem(" ".join(problems) or empty)
+    problems: dict[str, SearchProblem] = {}
+    for wait in (*BUSY_WAITS, None):
+        busy: list[Service] = []
+        for service in using:
+            try:
+                if answer := job(service):
+                    return answer, service
+            except SearchProblem as problem:
+                problems[service.name] = problem
+                if isinstance(problem, TooBusy):
+                    busy.append(service)
+        if wait is None or not busy:
+            break
+        using = busy  # the others already gave their answer
+        time.sleep(wait)
+    raise SearchProblem(" ".join(map(str, problems.values())) or empty)
 
 
 def search(using: list[Service], query: str) -> tuple[list[Found], Service]:

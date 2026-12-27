@@ -16,6 +16,7 @@ An AI chat app built for finance, from everyday budgeting to investment research
 - **Follows your investments.** Holdings, gains, how concentrated you are, and your own return against the market. Prices are only fetched again when [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) says the market has been open. Click a holding for its price history and key figures. You can type in holdings your brokerage doesn't share.
 - **Answers from your data.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
 - **Searches the web.** Uses your online model's own search if it has one, then TinyFish, Exa or Tavily with your key, then Exa's free one. A Firecrawl key adds filings, earnings calls and economic data.
+- **Researches.** With Research on, it splits a question into parts, looks into them side by side, goes back for what is missing and writes a report with a PDF.
 - **Spaces.** Chats about one thing, with shared instructions and files (PDF, Office, CSV, text). Install `poppler-utils` for better PDF tables.
 - **Checks its figures.** An answer that quotes amounts without looking anything up is sent back to look them up. Whatever still can't be traced is pointed out.
 
