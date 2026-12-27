@@ -883,7 +883,7 @@ def _details(args: Json, _setup: Setup) -> Result:
         facts = [(f.name, market.fact_text(f, d.currency)) for f in [*d.facts, *d.more]]
         if d.growth:
             facts += [
-                (f"{r.name}, growth over a year before, {span} to {end}", f"{rate:+.1%}")
+                (f"{r.name}, year-over-year growth, {span} ended {end}", f"{rate:+.1%}")
                 for r in d.growth.rows
                 for span, end, rate in (
                     ("quarter", d.growth.quarter, r.quarter), ("year", d.growth.year, r.year)

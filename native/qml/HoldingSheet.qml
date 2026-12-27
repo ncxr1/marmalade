@@ -212,7 +212,7 @@ Sheet {
     }
     Name {
         visible: Boolean(sheet.growth)
-        text: "Growth over a year before"
+        text: "Year-over-year growth"
     }
     Grid {
         id: grown
@@ -225,8 +225,8 @@ Sheet {
             // [text, color], a row at a time
             model: !sheet.growth ? [] : [
                 ["", Theme.dim],
-                [sheet.growth.quarter ? `Quarter to ${sheet.month(sheet.growth.quarter)}` : "", Theme.dim],
-                [sheet.growth.year ? `Year to ${sheet.month(sheet.growth.year)}` : "", Theme.dim],
+                [sheet.growth.quarter ? `Quarter ended ${sheet.month(sheet.growth.quarter)}` : "", Theme.dim],
+                [sheet.growth.year ? `Full year ended ${sheet.month(sheet.growth.year)}` : "", Theme.dim],
                 ...Store.flat(sheet.growth.rows, r => [
                     [r.name, Theme.dim],
                     ...[r.quarter, r.year].map(rate => rate === null ? ["–", Theme.dim] : [Store.percent(rate, 1, true), Store.tone(rate)])
