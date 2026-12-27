@@ -211,13 +211,12 @@ def _objects(value: object) -> Iterable[dict[str, Any]]:
     return (cast(dict[str, Any], item) for item in items if isinstance(item, dict))
 
 
-CASH_SYMBOLS = {"US DOLLAR", "US DOLLARS", "USD", "CASH", "$", "CUR:USD"}
-MONEY_FUNDS = {"SPAXX", "FDRXX", "FZFXX", "SWVXX", "VMFXX", "CORE"}
+CASH_SYMBOLS = {"US DOLLAR", "US DOLLARS", "USD", "CASH", "CORE", "$", "CUR:USD"}
 
 
 def is_cash(symbol: str, name: str) -> bool:
     return (
-        symbol.upper() in CASH_SYMBOLS | MONEY_FUNDS
+        symbol.upper() in CASH_SYMBOLS
         or name.upper() in CASH_SYMBOLS
         or "money market" in name.lower()
     )

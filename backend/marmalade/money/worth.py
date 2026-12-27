@@ -51,7 +51,7 @@ def live_prices(conn: sqlite3.Connection, live: bool) -> list[tuple[int, int, fl
     rows = conn.execute("SELECT * FROM holdings ORDER BY id").fetchall()
     quotes = live_quotes(conn, rows, live)
     return [
-        (r["id"], r["account_id"], q.price, r["shares"] * (q.price - saved_price(r)))
+        (r["id"], r["account_id"], q.price, r["shares"] * (q.price - (saved_price(r) or q.price)))
         for r in rows
         if (q := quotes.get(r["id"]))
     ]

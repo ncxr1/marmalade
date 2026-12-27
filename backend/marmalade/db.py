@@ -169,6 +169,10 @@ MIGRATIONS = [
     );
     """,
     "ALTER TABLE conversations ADD COLUMN research INTEGER NOT NULL DEFAULT 0;",
+    # Kept prices are fetched once more, as they now say which funds are as good as cash.
+    """
+    DELETE FROM quotes;
+    """,
 ]
 
 _opening = threading.Lock()

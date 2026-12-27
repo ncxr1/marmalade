@@ -22,6 +22,7 @@ from marmalade.money import (
     insights,
     market,
     portfolio,
+    worth,
 )
 from marmalade.money.categories import categorize, merchant_of
 from marmalade.money.simplefin import RemoteAccount, RemoteHolding, RemoteTransaction
@@ -953,3 +954,63 @@ def test_this_weeks_events(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "CPI m/m" in text and "0.3%" in text and "Small talk" not in text
     with pytest.raises(tools.ToolError, match="CAD, USD"):
         events.run({"currency": "EUR"}, tools_setup())
+
+
+def test_types_come_from_what_a_holding_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    infos: dict[str, dict[str, Any]] = {
+        "MMFXX": {"quoteType": "MONEYMARKET", "regularMarketPrice": 1.0},
+        "BILLS": {"quoteType": "ETF", "category": "Ultrashort Bond", "regularMarketPrice": 100.0},
+        "INDEX": {"quoteType": "MUTUALFUND", "regularMarketPrice": 50.0},
+        "PENNY": {"quoteType": "EQUITY", "regularMarketPrice": 1.0},
+    }
+
+    class Library:
+        def Ticker(self, symbol: str) -> Ticker:  # noqa: N802
+            return Ticker(infos.get(symbol, {}))
+
+    monkeypatch.setattr(market, "_library", Library)
+    monkeypatch.setattr(backup, "look_up", lambda _: None)
+    holdings = [
+        RemoteHolding("QSWEEP", "Bank Deposit Sweep Account", 250.5, 250.5, None),
+        RemoteHolding("MMFXX", "Reserves", 100, None, None),
+        RemoteHolding("BILLS", "Short Bills", 2, 200, 99),
+        RemoteHolding("INDEX", "Whole Market", 1, 50, 40),
+        RemoteHolding("PENNY", "Penny Inc.", 30, 30, 2),
+    ]
+    with closing(connect()) as conn:
+        market.quotes(conn, ["PENNY"])  # it was held before, at another price
+        fill(conn, account("inv", "Brokerage", 630.5, holdings=holdings))
+        found = portfolio.portfolio(conn, live=True)
+        # One that came without a price isn't counted twice.
+        assert worth.current_accounts(conn, live=True)[0].balance == found.value == 630.5
+    assert {s.name: s.value for s in found.by_kind} == {
+        "Cash and equivalents": 550.5, "Mutual funds": 50, "Stocks": 30,
+    }  # fmt: skip
+    gains = {p.symbol or p.name: p.gain for p in found.positions}
+    assert gains == {"Cash": None, "BILLS": 2, "INDEX": 10, "PENNY": -30}
+
+
+def test_growth_over_a_year_before(monkeypatch: pytest.MonkeyPatch, backups: None) -> None:
+    import pandas  # pyright: ignore[reportMissingTypeStubs]
+
+    days = [pandas.Timestamp("2025-12-31"), pandas.Timestamp("2024-12-31")]
+    statement: Any = pandas.DataFrame(
+        [[120.0, 100.0], [5.0, -3.0]], index=["Operating Revenue", "Net Income"], columns=days
+    )
+    made = Ticker({
+        "quoteType": "EQUITY", "trailingPE": 9.0, "revenueGrowth": 0.5, "earningsGrowth": -0.2,
+        "mostRecentQuarter": 1790726400,
+    })  # fmt: skip
+    made.income_stmt = statement  # pyright: ignore[reportAttributeAccessIssue]
+
+    class Library:
+        def Ticker(self, symbol: str) -> Ticker:  # noqa: N802
+            return made
+
+    monkeypatch.setattr(market, "_library", Library)
+    growth = market.details("GROW").growth
+    assert growth and (growth.quarter, growth.year) == ("2026-09-30", "2025-12-31")
+    # From a loss to a profit has no percentage.
+    assert [(r.name, r.quarter, r.year) for r in growth.rows] == [
+        ("Revenue", 0.5, pytest.approx(0.2)), ("Earnings per share", -0.2, None),
+    ]  # fmt: skip

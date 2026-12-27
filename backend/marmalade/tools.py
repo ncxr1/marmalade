@@ -881,6 +881,15 @@ def _details(args: Json, _setup: Setup) -> Result:
     rows: list[list[Any]] = []
     for d in found:
         facts = [(f.name, market.fact_text(f, d.currency)) for f in [*d.facts, *d.more]]
+        if d.growth:
+            facts += [
+                (f"{r.name}, growth over a year before, {span} to {end}", f"{rate:+.1%}")
+                for r in d.growth.rows
+                for span, end, rate in (
+                    ("quarter", d.growth.quarter, r.quarter), ("year", d.growth.year, r.year)
+                )
+                if rate is not None
+            ]  # fmt: skip
         head = f"{d.symbol} {d.name}: {d.kind}{', ' + d.industry if d.industry else ''}"
         lines = [f"{head} ({d.source}, {_when(d.fetched_at)})"]
         lines += [f"{name}: {shown}" for name, shown in facts]

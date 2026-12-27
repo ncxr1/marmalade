@@ -17,11 +17,13 @@ Sheet {
     property bool whole: false
     readonly property bool known: market && Boolean(one?.symbol)
     readonly property var moved: points && points.length > 1 && pointsSpan === span ? points[points.length - 1].value / points[0].value - 1 : null
+    readonly property var growth: details?.growth ?? null
     readonly property string about: details?.about ?? ""
 
     wide: 720
     title: one ? one.symbol || one.name : ""
 
+    function month(day) { return new Date(`${day}T12:00:00`).toLocaleDateString(Qt.locale("en_US"), "MMM yyyy"); }
     function show(position) {
         one = position;
         points = details = null;
@@ -111,7 +113,7 @@ Sheet {
             id: what
             width: parent.width - price.width - 20
             text: {
-                const kind = ({ stock: "Stock", etf: "ETF", fund: "Fund", crypto: "Crypto", bond: "Bond" })[sheet.one?.kind] ?? "";
+                const kind = ({ stock: "Stock", etf: "ETF", fund: "Mutual fund", equivalent: "Cash equivalent", crypto: "Crypto", bond: "Bond" })[sheet.one?.kind] ?? "";
                 const line = [kind, sheet.details?.industry || sheet.details?.sector || sheet.one?.sector].filter(Boolean).join(", ");
                 return [sheet.one?.symbol && (sheet.details?.name ?? sheet.one.name), line].filter(Boolean).join(" · ");
             }
@@ -207,6 +209,38 @@ Sheet {
     Facts {
         visible: sheet.details !== null
         rows: sheet.details ? sheet.details.facts.map(f => [f.name, Writer.fact(f.value, f.unit, sheet.details.currency)]) : []
+    }
+    Name {
+        visible: Boolean(sheet.growth)
+        text: "Growth over a year before"
+    }
+    Grid {
+        id: grown
+        visible: Boolean(sheet.growth)
+        width: parent.width
+        columns: 3
+        rowSpacing: 10
+        bottomPadding: 8
+        Repeater {
+            // [text, color], a row at a time
+            model: !sheet.growth ? [] : [
+                ["", Theme.dim],
+                [sheet.growth.quarter ? `Quarter to ${sheet.month(sheet.growth.quarter)}` : "", Theme.dim],
+                [sheet.growth.year ? `Year to ${sheet.month(sheet.growth.year)}` : "", Theme.dim],
+                ...Store.flat(sheet.growth.rows, r => [
+                    [r.name, Theme.dim],
+                    ...[r.quarter, r.year].map(rate => rate === null ? ["–", Theme.dim] : [Store.percent(rate, 1, true), Store.tone(rate)])
+                ])
+            ]
+            Text {
+                required property int index
+                required property var modelData
+                width: grown.width / 3
+                text: modelData[0]
+                color: modelData[1]
+                horizontalAlignment: index % 3 ? Text.AlignRight : Text.AlignLeft
+            }
+        }
     }
     Text {
         visible: sheet.about !== ""

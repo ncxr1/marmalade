@@ -73,7 +73,16 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-KINDS = {"EQUITY": "stock", "ETF": "etf", "MUTUALFUND": "fund", "CRYPTOCURRENCY": "crypto"}
+KINDS = {
+    "EQUITY": "stock", "ETF": "etf", "MUTUALFUND": "fund", "CRYPTOCURRENCY": "crypto",
+    "MONEYMARKET": "cash",
+}  # fmt: skip
+
+
+def _kind(info: dict[str, Any]) -> str:
+    if info.get("category") == "Ultrashort Bond":  # Treasury bills and the like
+        return "equivalent"
+    return KINDS.get(str(info.get("quoteType")), "other")
 
 
 def _fetch_quote(symbol: str) -> Quote | None:
@@ -87,7 +96,7 @@ def _fetch_quote(symbol: str) -> Quote | None:
     return Quote(
         symbol=symbol,
         name=str(info.get("longName") or info.get("shortName") or symbol)[:80],
-        kind=KINDS.get(str(info.get("quoteType")), "other"),
+        kind=_kind(info),
         sector=str(info.get("sector") or ""),
         currency=str(info.get("currency") or "USD"),
         price=price,
@@ -259,6 +268,18 @@ class Fact(BaseModel):
     unit: Literal["price", "money", "percent", "number", "date", "text"]
 
 
+class Grown(BaseModel):
+    name: str
+    quarter: float | None  # as a fraction, against the same quarter a year before
+    year: float | None
+
+
+class Growth(BaseModel):
+    quarter: str | None  # the day the latest one ended
+    year: str | None
+    rows: list[Grown]
+
+
 class Details(BaseModel):
     symbol: str
     name: str
@@ -269,6 +290,7 @@ class Details(BaseModel):
     about: str = ""
     facts: list[Fact]
     more: list[Fact] = []  # what only the assistant needs
+    growth: Growth | None = None
     source: str = YAHOO
     fetched_at: str
 
@@ -345,18 +367,63 @@ def _facts(info: dict[str, Any], lines: list[Line]) -> list[Fact]:
     return found
 
 
+# Ours, Yahoo's for the latest quarter, and the lines of the yearly statement.
+GROWS = [
+    ("Revenue", "revenueGrowth", ("Total Revenue", "Operating Revenue")),
+    ("Earnings", "earningsQuarterlyGrowth", ("Net Income",)),
+    ("Earnings per share", "earningsGrowth", ("Diluted EPS",)),
+]
+
+
+def _growth(info: dict[str, Any], ticker: Any) -> Growth | None:
+    try:
+        table = ticker.income_stmt
+        years = list(table.columns)[:2]
+    except Exception:
+        table, years = None, []
+
+    def yearly(lines: tuple[str, ...]) -> float | None:
+        if table is None or len(years) < 2:
+            return None
+        line = next((x for x in lines if x in table.index), None)
+        if line is None:
+            return None
+        after, before = (_number(table.at[line, y]) for y in years)
+        # From a loss there is no saying by how many percent it grew.
+        return after / before - 1 if after is not None and before and before > 0 else None
+
+    rows = [
+        Grown(name=name, quarter=_number(info.get(key)), year=yearly(lines))
+        for name, key, lines in GROWS
+    ]
+    rows = [r for r in rows if r.quarter is not None or r.year is not None]
+    ended = _number(info.get("mostRecentQuarter"))
+    return (
+        Growth(
+            quarter=datetime.fromtimestamp(ended, UTC).date().isoformat() if ended else None,
+            year=years[0].date().isoformat() if any(r.year is not None for r in rows) else None,
+            rows=rows,
+        )
+        if rows
+        else None
+    )
+
+
 def _yahoo_details(symbol: str) -> Details | None:
     try:
-        info: dict[str, Any] = _library().Ticker(symbol).info or {}
+        ticker = _library().Ticker(symbol)
+        info: dict[str, Any] = ticker.info or {}
     except Exception:
         return None
-    kind = KINDS.get(str(info.get("quoteType")), "other")
+    kind = _kind(info)
     currency = str(info.get("currency") or "USD")
     rate, price = _number(info.get("dividendRate")), _number(info.get("currentPrice"))
     # Yahoo gives some yields as 0.02 and others as 2.0. This can't be used for a price in pence.
     if rate and price and currency.isupper() and currency != "ILA":
         info["dividendYield"] = rate / price * 100
-    lines = {"stock": COMPANY, "crypto": COIN, "etf": FUND, "fund": FUND}.get(kind, [])
+    lines = {"stock": COMPANY, "crypto": COIN, "etf": FUND, "fund": FUND, "equivalent": FUND}.get(
+        kind, []
+    )
     facts = _facts(info, [*lines, *EVERYTHING, *(MOVES if kind != "crypto" else [])])
     if not facts:
         return None
@@ -370,6 +437,7 @@ def _yahoo_details(symbol: str) -> Details | None:
         about=str(info.get("longBusinessSummary") or info.get("description") or ""),
         facts=facts,
         more=_facts(info, MORE) if kind == "stock" else [],
+        growth=_growth(info, ticker) if kind == "stock" else None,
         fetched_at=now().isoformat(timespec="seconds"),
     )
 

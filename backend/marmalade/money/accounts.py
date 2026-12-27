@@ -330,17 +330,29 @@ def _holding_kind(symbol: str, name: str) -> str:
     return "stock"
 
 
+def _is_dollars(holding: simplefin.RemoteHolding, listed: set[str]) -> bool:
+    """A deposit sweep or a money market fund: a share is always worth one dollar. A stock can
+    be too for a day, but that one has had a price from the market before."""
+    return (
+        holding.value is not None
+        and abs(holding.value - holding.shares) <= 0.01
+        and holding.symbol not in listed
+    )
+
+
 def _save_holdings(
     conn: sqlite3.Connection, account_id: int | None, found: simplefin.RemoteAccount
 ) -> None:
     if not found.holdings:
         return  # some banks leave them out now and then; keep what is there
+    listed = {r["symbol"] for r in conn.execute("SELECT symbol FROM quotes WHERE kind != 'cash'")}
     conn.execute("DELETE FROM holdings WHERE account_id = ?", (account_id,))
     conn.executemany(
         "INSERT INTO holdings (account_id, symbol, name, kind, shares, cost_per_share, price, "
         "as_of) VALUES (?,?,?,?,?,?,?,?)",
         [
-            (account_id, h.symbol, h.name, _holding_kind(h.symbol, h.name), h.shares,
+            (account_id, h.symbol, h.name,
+             "cash" if _is_dollars(h, listed) else _holding_kind(h.symbol, h.name), h.shares,
              h.cost_per_share, h.value / h.shares if h.value is not None else None,
              found.balance_date)
             for h in found.holdings

@@ -26,10 +26,11 @@ from marmalade.money.simplefin import is_cash
 KIND_NAMES = {
     "stock": "Stocks",
     "etf": "ETFs",
-    "fund": "Funds",
+    "fund": "Mutual funds",
     "bond": "Bonds",
     "crypto": "Crypto",
-    "cash": "Cash",
+    "cash": "Cash and equivalents",
+    "equivalent": "Cash and equivalents",
     "other": "Not itemized",
 }
 
@@ -148,8 +149,8 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
         quote = prices.get(row["id"])
         price = quote.price if quote else worth.saved_price(row)
         shares, each = row["shares"], row["cost_per_share"]
-        cash = row["kind"] == "cash"
-        held[row["account_id"]] += shares * worth.saved_price(row)
+        cash = row["kind"] == "cash" or (quote is not None and quote.kind == "cash")
+        held[row["account_id"]] += shares * (worth.saved_price(row) or price)
         dates.append(row["as_of"])
         before = quote.previous_close if quote else None
         add(
@@ -230,7 +231,7 @@ def portfolio(conn: sqlite3.Connection, live: bool, fresh: bool = False) -> Port
         for account, held_there in by_account.items()
     }
     zone = next((q.zone for q in prices.values() if q.kind != "crypto" and q.zone), "")
-    weights = [p.weight for p in noncash]
+    weights = [p.weight for p in noncash if p.kind != "equivalent"]
     return Portfolio(
         currency=currency,
         value=cents(whole),

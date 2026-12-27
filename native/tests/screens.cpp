@@ -256,6 +256,7 @@ private slots:
 
         run(u"show(Store.portfolio.portfolio.positions[0])"_s, u"HoldingSheet"_s);
         QTRY_VERIFY(run(u"details !== null && points !== null"_s, u"HoldingSheet"_s).toBool());
+        QCOMPARE(text(u"month(growth.quarter)"_s, u"HoldingSheet"_s), u"Sep 2026"_s);
         run(u"whole = true"_s, u"HoldingSheet"_s);
         QTest::qWait(100);
         run(u"close()"_s, u"HoldingSheet"_s);
