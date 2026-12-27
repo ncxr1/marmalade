@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Build the frontend and run Marmalade as one local process. Open http://127.0.0.1:8000
-set -euo pipefail
-cd "$(dirname "$0")"
-export PATH="$HOME/.local/bin:$PATH"
-
-(cd frontend && pnpm install --frozen-lockfile && pnpm build)
-cd backend && exec uv run uvicorn marmalade.main:app --host 127.0.0.1 --port 8000

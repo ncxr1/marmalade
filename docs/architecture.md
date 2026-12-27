@@ -19,7 +19,7 @@ Unless you choose an online model, everything runs on your machine. The backend 
 
 ## The pieces
 
-**Window.** A native Qt 6 app in C++ and QML that draws all of its own controls, tables, charts and PDF reports. It only talks to the backend, which it starts and stops. `frontend/` is the older web version of the same screens.
+**Window.** A native Qt 6 app in C++ and QML that draws all of its own controls, tables, charts and PDF reports. It only talks to the backend, which it starts and stops.
 
 **Backend.** A Python FastAPI app, managed with uv. It owns everything that matters: it starts and stops the engine, runs the tool loop, reads and writes the database, and streams replies to the window.
 
@@ -58,6 +58,5 @@ Unless you choose an online model, everything runs on your machine. The backend 
 | `backend/marmalade/money/` | SimpleFIN, accounts, spending, portfolio and market data |
 | `backend/tests/` | Python tests |
 | `native/` | The window and its tests |
-| `frontend/src/` | The older web version and its tests |
 | `assets/` | The logo and the font |
 | `docs/` | This page and the privacy principles |

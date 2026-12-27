@@ -28,21 +28,21 @@ The recommended way will be the ready-made app: an `.exe` for Windows and an `.A
 
 ### Build from source
 
-You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) and [pnpm](https://pnpm.io/). It has been developed and tested on Debian Linux.
-
-```bash
-git clone https://github.com/ncxr1/marmalade.git
-cd marmalade
-./start
-```
-
-Then open <http://127.0.0.1:8000>. Ctrl+C stops it.
-
-On Linux you can have it as a native desktop app instead. `./app install` builds it and adds Marmalade to your app menu and desktop. It stops when you close its window. It needs Qt 6.8, which on Debian is:
+You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/) and Qt 6.8. It has been developed and tested on Debian Linux, where Qt is:
 
 ```bash
 sudo apt install cmake g++ ninja-build qt6-declarative-dev qt6-svg-plugins qml6-module-qtquick-controls qml6-module-qtquick-dialogs
 ```
+
+Then:
+
+```bash
+git clone https://github.com/ncxr1/marmalade.git
+cd marmalade
+./app install
+```
+
+This builds Marmalade and adds it to your app menu and desktop. It stops when you close its window.
 
 ## Use it
 
@@ -54,12 +54,10 @@ To look around without connecting a bank, open Money and choose the sample data.
 
 | Command | What it does |
 | --- | --- |
-| `./start` | Builds the frontend and runs everything as one local process on port 8000. |
-| `./app` | Opens the desktop app. |
-| `./dev` | Development mode with auto-reload. Open <http://127.0.0.1:5173>. |
+| `./app` | Builds what changed and opens Marmalade. |
 | `./check` | Runs every lint, type check and test. |
 
-`./start` and `./dev` listen on `127.0.0.1` only, so nothing else on your network can reach the app.
+The backend listens on `127.0.0.1` only, so nothing else on your network can reach it.
 
 ## Status
 

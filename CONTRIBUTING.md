@@ -4,16 +4,14 @@ Marmalade is at an early stage. Please open an issue to talk about a change befo
 
 ## Set up
 
-You need [uv](https://docs.astral.sh/uv/), Node and pnpm.
+You need [uv](https://docs.astral.sh/uv/) and Qt 6.8. The [README](README.md) lists the packages.
 
 ```bash
 git clone https://github.com/ncxr1/marmalade.git
 cd marmalade
 ./check --install-hooks
-./start
+./app
 ```
-
-`./dev` runs the app with auto-reload. See the [README](README.md) for ports.
 
 ## Run the checks
 
@@ -21,7 +19,7 @@ cd marmalade
 ./check
 ```
 
-This runs ruff (lint and format), pyright and pytest for the backend, eslint, tsc and Vitest for the frontend, and builds and tests the desktop app. It prints each step and lists any that failed.
+This runs ruff (lint and format), pyright and pytest for the backend, and builds and tests the desktop app. It prints each step and lists any that failed.
 
 `./check --quick` skips pyright and the tests. The commit hook installed by `./check --install-hooks` runs the quick version and refuses the commit if something fails.
 
@@ -29,7 +27,7 @@ There is no CI yet. Please run `./check` before you push.
 
 ## Conventions
 
-- Add `# SPDX-License-Identifier: AGPL-3.0-or-later` (or `//` in TypeScript, C++ and QML) at the top of each source file.
+- Add `# SPDX-License-Identifier: AGPL-3.0-or-later` (or `//` in C++ and QML) at the top of each source file.
 - Python: ruff formats it, and `marmalade/` is type-checked strictly with pyright.
 - Add a test for logic you add.
 - Commit messages are one short line, with no description.
