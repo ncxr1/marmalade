@@ -31,8 +31,8 @@ Rectangle {
                 id: one
                 required property var modelData
                 readonly property bool on: modelData[0] === segments.value
-                onOnChanged: if (on) mark.under = one
-                Component.onCompleted: if (on) mark.under = one
+                onOnChanged: if (on) mark.go(one)
+                Component.onCompleted: if (on) mark.go(one)
                 height: 28
                 leftPadding: segments.tight ? 8 : 13
                 rightPadding: leftPadding

@@ -7,14 +7,24 @@ AbstractButton {
 
     property string glyph
     property bool active: false
-    property bool marked: true // whether it shows that by itself
+    property Glide mark: null // what shows it, if the row doesn't itself
+    property string key: text
+
+    function show() {
+        if (mark && active)
+            mark.go(row, key);
+        else if (mark?.under === row)
+            mark.go(null);
+    }
+    onActiveChanged: show()
+    Component.onCompleted: show()
 
     width: parent ? parent.width : implicitWidth
     implicitHeight: 36
     hoverEnabled: true
     background: Rectangle {
         radius: 9
-        color: row.active && row.marked || row.hovered ? Theme.hover : "transparent"
+        color: row.active && !row.mark || row.hovered ? Theme.hover : "transparent"
         border.color: Theme.series[0]
         border.width: row.visualFocus ? 2 : 0
     }

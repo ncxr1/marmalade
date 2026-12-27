@@ -6,6 +6,7 @@ Rectangle {
     id: sidebar
 
     signal hidden
+    property alias mark: here
     property bool searching: false
     property var found: []
     readonly property string wanted: searching ? search.text.trim() : ""
@@ -38,6 +39,12 @@ Rectangle {
         onTriggered: sidebar.look()
     }
 
+    Glide { // one for the pages, the spaces and the chats
+        id: here
+        within: history
+        radius: 9
+        color: Theme.hover
+    }
     Item {
         id: header
         width: parent.width
@@ -78,6 +85,7 @@ Rectangle {
         SideRow {
             text: "New chat"
             glyph: "edit"
+            mark: here
             active: Store.page === "chat" && Store.open === ""
             onClicked: Store.go("")
         }
@@ -134,12 +142,14 @@ Rectangle {
         SideRow {
             text: "Money"
             glyph: "money"
+            mark: here
             active: Store.page === "money"
             onClicked: Store.goPage("money")
         }
         SideRow {
             text: "Portfolio"
             glyph: "portfolio"
+            mark: here
             active: Store.page === "portfolio"
             onClicked: Store.goPage("portfolio")
         }
@@ -184,7 +194,9 @@ Rectangle {
                     width: list.width
                     SideRow {
                         text: folder.modelData.name
+                        key: folder.modelData.id
                         glyph: "folder"
+                        mark: here
                         active: Store.page === "space" && Store.spaceId === folder.modelData.id
                         onClicked: {
                             sidebar.space = folder.modelData.id;
@@ -195,6 +207,7 @@ Rectangle {
                         model: folder.unfolded ? Store.chats.filter(c => c.project_id === folder.modelData.id) : []
                         ChatRow {
                             required property var modelData
+                            mark: here
                             chat: modelData
                             x: 18
                             width: list.width - 18
@@ -252,6 +265,7 @@ Rectangle {
                         bottomPadding: 4
                     }
                     ChatRow {
+                        mark: here
                         chat: entry.modelData
                     }
                 }

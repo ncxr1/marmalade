@@ -46,8 +46,10 @@ AbstractButton {
     Drop {
         id: menu
         width: 300
+        mark.within: list
         contentItem: Column {
             ListView {
+                id: list
                 width: parent.width
                 height: Math.min(contentHeight, 300)
                 clip: true
@@ -57,6 +59,7 @@ AbstractButton {
                 delegate: MenuRow {
                     required property var modelData
                     width: ListView.view.width
+                    mark: menu.mark
                     text: Store.pretty(modelData.name)
                     note: modelData.fits === false ? "Doesn't fit in memory right now"
                         : modelData.tools === false ? "Not made for Finance, so less reliable there" : ""
@@ -74,6 +77,7 @@ AbstractButton {
                 visible: button.offers.length > 0
             }
             MenuRow {
+                mark: menu.mark
                 text: "Think first"
                 note: Store.canThink ? "Slower, better on hard questions" : "This model can't"
                 enabled: Store.canThink
@@ -81,6 +85,7 @@ AbstractButton {
                 onClicked: Store.set({ thinking: !Store.settings.thinking })
             }
             MenuRow {
+                mark: menu.mark
                 visible: !Store.outside && Store.engine?.state === "running"
                 text: "Free up memory"
                 note: "The next message starts it again"
@@ -90,6 +95,7 @@ AbstractButton {
                 }
             }
             MenuRow {
+                mark: menu.mark
                 text: "Model settings"
                 onClicked: {
                     menu.close();

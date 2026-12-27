@@ -11,7 +11,16 @@ AbstractButton {
     property bool danger: false
     property bool hold: false // has to be held down
     readonly property color ink: danger ? Theme.bad : Theme.text
+    property Glide mark: null // what shows where the pointer is, if the row doesn't itself
+    readonly property bool lit: hovered || visualFocus
     signal held
+
+    onLitChanged: {
+        if (mark && lit)
+            mark.go(row);
+        else if (mark?.under === row)
+            mark.go(null);
+    }
 
     width: parent ? parent.width : implicitWidth
     implicitHeight: Math.max(36, words.implicitHeight + 14)
@@ -19,7 +28,7 @@ AbstractButton {
     hoverEnabled: true
     background: Rectangle {
         radius: 9
-        color: row.hovered || row.visualFocus ? Theme.hover : "transparent"
+        color: row.lit && !row.mark ? Theme.hover : "transparent"
         Hold {
             target: row
             on: row.hold

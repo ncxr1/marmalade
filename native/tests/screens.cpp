@@ -135,6 +135,28 @@ private slots:
         run(u"Store.go('')"_s);
     }
 
+    void theMarkGlides()
+    {
+        const auto side = u"Sidebar"_s;
+        run(u"Store.goPage('money')"_s);
+        QTRY_COMPARE(run(u"mark.way"_s, side).toDouble(), 1.0);
+        QCOMPARE(text(u"mark.key"_s, side), u"Money"_s);
+        const double money = run(u"mark.y"_s, side).toDouble();
+        run(u"Store.go('c1')"_s);
+        QCOMPARE(text(u"mark.key"_s, side), u"c1"_s);
+        QVERIFY(run(u"mark.way < 1 && mark.y"_s, side).toDouble() < money + 40); // it sets off from there
+        QTRY_COMPARE(run(u"mark.way"_s, side).toDouble(), 1.0);
+        const double chat = run(u"mark.y"_s, side).toDouble();
+        QVERIFY(chat > money);
+        // The rows are made anew, and one comes above it. It stays with its own, without gliding.
+        run(u"Store.chats = [Object.assign({}, Store.chats.find(c => c.id === 'c1'), { id: 'c9' }), ...Store.chats]"_s);
+        QCOMPARE(run(u"mark.way"_s, side).toDouble(), 1.0);
+        QTRY_VERIFY(run(u"mark.y"_s, side).toDouble() > chat + 20);
+        run(u"Store.chats = Store.chats.filter(c => c.id !== 'c9')"_s);
+        QTRY_COMPARE(run(u"mark.y"_s, side).toDouble(), chat);
+        run(u"Store.go('')"_s);
+    }
+
     void aReportIsLaidOut()
     {
         const QString report = u"# PB\\nPrice: $5 | Yield: 2% | Beta: 1\\n## A\\ntext\\n## B\\n| X | Y |\\n|---|---|\\n| a | 1 |\\n## C\\n- one\\n## D\\nend"_s;

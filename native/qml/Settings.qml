@@ -48,7 +48,7 @@ Popup {
                 color: parent.color
             }
             Glide {
-                id: mark
+                id: chosen
                 radius: 9
                 color: Theme.hover
             }
@@ -64,14 +64,11 @@ Popup {
                 Repeater {
                     model: dialog.sections
                     SideRow {
-                        id: name
                         required property var modelData
                         text: modelData[1]
                         glyph: modelData[2]
-                        marked: false
+                        mark: chosen
                         active: Store.section === modelData[0]
-                        onActiveChanged: if (active) mark.under = name
-                        Component.onCompleted: if (active) mark.under = name
                         onClicked: Store.section = modelData[0]
                     }
                 }

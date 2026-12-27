@@ -10,6 +10,7 @@ Popup {
     property bool atRight: false // lines up with its parent's right side
     property real over: 0 // the room above its parent, and under it
     property real under: 0
+    property alias mark: mark
     readonly property bool upward: implicitHeight + 12 > under && over > under
 
     function toggle() { visible ? close() : open(); }
@@ -28,6 +29,11 @@ Popup {
         radius: 14
         color: Theme.raised
         border.color: Theme.line
+        Glide {
+            id: mark
+            radius: 9
+            color: Theme.hover
+        }
     }
     enter: Transition {
         NumberAnimation { property: "scale"; from: 0.8; to: 1; duration: 150; easing.type: Easing.OutCubic }

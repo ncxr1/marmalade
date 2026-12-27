@@ -6,7 +6,18 @@ Item {
     id: row
 
     required property var chat
-    readonly property bool active: Store.open === chat.id
+    readonly property bool active: Store.page === "chat" && Store.open === chat.id
+    property Glide mark: null // what shows it, if the row doesn't itself
+    readonly property string key: chat.id
+
+    function show() {
+        if (mark && active)
+            mark.go(row, key);
+        else if (mark?.under === row)
+            mark.go(null);
+    }
+    onActiveChanged: show()
+    Component.onCompleted: show()
     readonly property bool busy: Boolean((Store.threads[chat.id] ?? Store.blank).reply)
     property bool renaming: false
     property bool moving: false
@@ -24,7 +35,7 @@ Item {
         onClicked: Store.go(row.chat.id)
         background: Rectangle {
             radius: 9
-            color: row.active || button.hovered || more.hovered || row.choosing ? Theme.hover : "transparent"
+            color: row.active && !row.mark || button.hovered || more.hovered || row.choosing ? Theme.hover : "transparent"
             border.color: Theme.series[0]
             border.width: button.visualFocus ? 2 : 0
         }
@@ -86,6 +97,7 @@ Item {
             contentItem: Column {
                 MenuRow {
                     visible: !row.moving
+                    mark: popup.mark
                     text: "Rename"
                     glyph: "edit"
                     onClicked: {
@@ -98,12 +110,14 @@ Item {
                 }
                 MenuRow {
                     visible: !row.moving && Store.spaces.length > 0
+                    mark: popup.mark
                     text: "Move to space"
                     glyph: "folder"
                     onClicked: row.moving = true
                 }
                 MenuRow {
                     visible: !row.moving
+                    mark: popup.mark
                     text: "Hold to delete"
                     glyph: "trash"
                     danger: true
@@ -117,6 +131,7 @@ Item {
                     model: row.moving ? [{ id: "", name: "Not in a space" }, ...Store.spaces] : []
                     MenuRow {
                         required property var modelData
+                        mark: popup.mark
                         text: modelData.name
                         chosen: (row.chat.project_id ?? "") === modelData.id
                         onClicked: {

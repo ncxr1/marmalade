@@ -55,6 +55,7 @@ AbstractButton {
             id: popup
             parent: picker
             atRight: width > picker.width
+            mark.within: list
             width: Math.max(picker.width, 210)
             onVisibleChanged: if (visible) Qt.callLater(list.positionViewAtIndex, picker.options.indexOf(picker.at), ListView.Contain)
             contentItem: ListView {
@@ -67,6 +68,7 @@ AbstractButton {
                 delegate: MenuRow {
                     required property var modelData
                     width: ListView.view.width
+                    mark: popup.mark
                     text: modelData[1]
                     chosen: modelData[0] === picker.value
                     onClicked: {
