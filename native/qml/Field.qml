@@ -23,6 +23,16 @@ TextField {
     text: value
     onValueChanged: text = value
     onEditingFinished: if (text !== value) saved(text)
+    // A phone's keyboard can be put away, or the page left, without the box ever being done with.
+    onVisibleChanged: if (!visible && Theme.phone && text !== value) saved(text)
+    Connections {
+        target: Qt.inputMethod
+        enabled: Theme.phone && field.activeFocus
+        function onVisibleChanged() {
+            if (!Qt.inputMethod.visible)
+                field.focus = false;
+        }
+    }
     background: Rectangle {
         radius: 10
         color: Theme.bg

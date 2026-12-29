@@ -261,7 +261,7 @@ Popup {
                     width: address.width
                     value: Theme.phone && !dialog.settings.engine_model && dialog.settings.engine_url === "http://127.0.0.1:8081/v1" ? "" : dialog.settings.engine_url
                     placeholderText: "https://"
-                    inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+                    inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     onSaved: engine_url => Store.set({ engine_url })
                 }
             }
@@ -274,7 +274,7 @@ Popup {
                     : `Online services give you one. It is kept in ${Store.keyPlace} and only sent to this address.`
             }
             SettingRow {
-                visible: !part.managed
+                visible: !part.managed && !(Theme.phone && !dialog.settings.engine_model && dialog.settings.engine_url === "http://127.0.0.1:8081/v1")
                 title: "Model"
                 text: !part.running ? part.engine.error || "Not connected."
                     : !part.offers.length ? "It doesn't list its models. Type the name of the one to use."
