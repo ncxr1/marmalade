@@ -13,12 +13,14 @@ Column {
     spacing: 14
 
     Item {
+        id: head
+        readonly property bool full: name.width + 16 + holder.width > width // the control goes below the name
         width: parent.width
-        height: Math.max(name.height, holder.childrenRect.height)
+        height: full ? holder.y + holder.height : Math.max(name.height, holder.height)
         visible: section.title !== ""
         Text {
             id: name
-            anchors.verticalCenter: parent.verticalCenter
+            y: head.full ? 0 : (head.height - height) / 2
             text: section.title
             color: Theme.text
             font.pixelSize: 17
@@ -26,7 +28,8 @@ Column {
         }
         Item {
             id: holder
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            x: head.full ? 0 : head.width - width
+            y: head.full ? name.height + 10 : (head.height - height) / 2
             width: childrenRect.width
             height: childrenRect.height
         }

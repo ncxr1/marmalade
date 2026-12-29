@@ -275,6 +275,8 @@ private slots:
         QCOMPARE(text(u"parts[7].name"_s, u"Split"_s), u"Other"_s);
         run(u"open = 'Other'"_s, u"Split"_s);
         QTRY_COMPARE(run(u"found ? found.portfolio.length : 0"_s, u"Performance"_s).toInt(), 2);
+        run(u"period = '1d'"_s, u"Performance"_s);
+        QTRY_COMPARE(text(u"foundPeriod"_s, u"Performance"_s), u"1d"_s);
 
         run(u"show(Store.portfolio.portfolio.positions[0])"_s, u"HoldingSheet"_s);
         QTRY_VERIFY(run(u"details !== null && points !== null"_s, u"HoldingSheet"_s).toBool());

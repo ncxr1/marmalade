@@ -223,10 +223,10 @@ def holding_prices(symbol: str, kind: str = "", period: str = "1y") -> list[insi
 def portfolio_performance(period: str = "all") -> portfolio.Performance | None:
     if not settings.load().market_data:
         raise HTTPException(409, "Market data is off.")
-    if period != "all" and period not in market.RANGES:
+    if period != "all" and period not in portfolio.PERIODS:
         raise HTTPException(422, "No such period")
     with closing(connect()) as conn:
-        return portfolio.performance(conn, market.RANGES.get(period))
+        return portfolio.performance(conn, portfolio.PERIODS.get(period))
 
 
 @router.post("/portfolio/holdings", status_code=201)

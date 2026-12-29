@@ -578,6 +578,22 @@ def test_risk_comes_from_the_record_once_it_is_long_enough(
     assert short is not None and (short.volatility, short.beta) == (None, None)
 
 
+def test_a_single_day_is_the_last_the_market_traded(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill(conn, account("i", "Brokerage", 3000, holdings=HELD[:1]))
+    days = prices(monkeypatch, VTI=[100, 110, 121], SPY=[100, 101, 102])
+    with conn:
+        conn.execute("UPDATE held SET date = ?", (days[0],))
+    for later in range(4):  # the day itself, then a long weekend
+        day = date.fromisoformat(days[-1]) + timedelta(days=later)
+        monkeypatch.setattr(portfolio, "today", lambda day=day: day)
+        monkeypatch.setattr(market, "today", lambda day=day: day)
+        found = portfolio.performance(conn, portfolio.PERIODS["1d"])
+        assert found is not None and [p.date for p in found.portfolio] == days[-2:]
+        assert found.change == pytest.approx(0.1)
+
+
 def test_performance_starts_with_the_first_record(
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

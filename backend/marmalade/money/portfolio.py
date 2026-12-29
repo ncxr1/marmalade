@@ -271,6 +271,7 @@ class Performance(BaseModel):
     worst_drop: float  # the largest fall from a high point, as a negative share
 
 
+PERIODS = {"1d": 1, "1w": 7, **market.RANGES}  # days
 RISK_DAYS = 15  # three weeks: swings measured over fewer days are mostly chance
 
 
@@ -313,9 +314,8 @@ def performance(conn: sqlite3.Connection, days: int | None) -> Performance | Non
     if not records:
         return None
     known = sorted(records)
-    start = date.fromisoformat(known[0])
-    if days:
-        start = max(start, today() - timedelta(days=days))
+    oldest = date.fromisoformat(known[0])
+    start = max(oldest, today() - timedelta(days=days)) if days else oldest
     symbols = sorted({symbol for rows in records.values() for symbol, _ in rows if symbol})
     # A couple of weeks more, to have a close to start from.
     span = (today() - start).days + 14
@@ -323,7 +323,10 @@ def performance(conn: sqlite3.Connection, days: int | None) -> Performance | Non
     benchmark = series.get(market.BENCHMARK, [])
     if not benchmark:
         return None
-    first = max(bisect_right([day for day, _ in benchmark], start.isoformat()) - 1, 0)
+    traded = [day for day, _ in benchmark]
+    # Never less than the last trading day, or a single day would be empty on a weekend.
+    latest_start = max(len(traded) - 2, bisect_right(traded, known[0]) - 1)
+    first = max(min(bisect_right(traded, start.isoformat()) - 1, latest_start), 0)
     dates = [day for day, _ in benchmark[first:]]
     others = [close for _, close in benchmark[first:]]
     prices = {symbol: _carried(series.get(symbol, []), dates) for symbol in symbols}

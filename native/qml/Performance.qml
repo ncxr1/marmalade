@@ -10,15 +10,13 @@ Section {
     property var found: undefined // null when there is nothing to work it out from
     property string foundPeriod: ""
     property string problem: ""
-    readonly property real tracked: found ? (Date.now() - new Date(found.since).getTime()) / 86400000 : 0
-    // Only the periods that leave something out of what is on record.
-    readonly property var shorter: [["1m", "1M", 31], ["3m", "3M", 92], ["6m", "6M", 183], ["1y", "1Y", 366], ["5y", "5Y", 1827]].filter(p => p[2] < tracked)
 
     title: "Your performance"
     control: Segments {
-        visible: section.shorter.length > 0
+        visible: Boolean(section.found)
+        tight: section.width < 300
         value: section.period
-        options: [...section.shorter, ["all", "All"]]
+        options: [["1d", "1D"], ["1w", "1W"], ["1m", "1M"], ["3m", "3M"], ["1y", "1Y"], ["5y", "5Y"], ["all", "All"]]
         onChosen: period => section.period = period
     }
 
@@ -111,7 +109,7 @@ Section {
                 width: parent.width
                 text: `What you really held each day since ${Writer.date(shown.one.since)}, dividends included. Money you add or take out doesn't count as a gain or a loss. There is no record from before that day.`
                     + (shown.one.covered < 0.995 ? ` Covers ${Store.percent(shown.one.covered, 0)} of your holdings.` : "")
-                    + (shown.one.volatility === null ? ` Volatility and beta appear after three weeks of trading days; there ${shown.one.days === 1 ? "is 1" : `are ${shown.one.days}`} so far.` : "")
+                    + (shown.one.volatility === null && shown.one.portfolio[0].date <= shown.one.since ? ` Volatility and beta appear after three weeks of trading days; there ${shown.one.days === 1 ? "is 1" : `are ${shown.one.days}`} so far.` : "")
                 color: Theme.dim
                 wrapMode: Text.Wrap
                 lineHeight: 1.15
