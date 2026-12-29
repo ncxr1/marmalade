@@ -35,12 +35,14 @@ SettingRow {
         }
         PillButton {
             id: save
+            // A phone's boxes have no menu to paste from.
+            readonly property bool pastes: Theme.phone && key.text === ""
             visible: !row.has
-            text: "Save"
+            text: pastes ? "Paste" : "Save"
             primary: true
             working: row.busy
-            enabled: !row.busy && key.text.trim() !== ""
-            onClicked: row.act("PUT", { key: key.text })
+            enabled: !row.busy && (pastes || key.text.trim() !== "")
+            onClicked: pastes ? key.paste() : row.act("PUT", { key: key.text })
         }
         PillButton {
             visible: row.has

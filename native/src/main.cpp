@@ -9,6 +9,7 @@ using App = QApplication; // KDE only opens its file window for this kind
 #endif
 #include <QFontDatabase>
 #include <QIcon>
+#include <QInputMethod>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
@@ -25,6 +26,22 @@ using App = QApplication; // KDE only opens its file window for this kind
 
 Q_IMPORT_QML_PLUGIN(MarmaladePlugin)
 
+#ifdef Q_OS_ANDROID
+namespace {
+/// With a real keyboard, Android's on-screen one can still be holding the first letter as unfinished. Keys that
+/// follow would land ahead of it, so it is finished before each one.
+class FinishWords : public QObject {
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        const QObject *box = QGuiApplication::focusObject();
+        if (event->type() == QEvent::KeyPress && box && !box->property("preeditText").toString().isEmpty())
+            QGuiApplication::inputMethod()->commit();
+        return false;
+    }
+};
+}
+#endif
+
 int main(int argc, char **argv)
 {
 #ifdef Q_OS_ANDROID
@@ -32,6 +49,10 @@ int main(int argc, char **argv)
         return Phone::check(argc, argv);
 #endif
     App app(argc, argv);
+#ifdef Q_OS_ANDROID
+    FinishWords finishWords;
+    app.installEventFilter(&finishWords);
+#endif
     App::setApplicationName(QStringLiteral("Marmalade"));
     App::setDesktopFileName(QStringLiteral("marmalade"));
     App::setWindowIcon(QIcon(QStringLiteral(":/logo.svg")));
