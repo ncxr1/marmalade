@@ -61,12 +61,12 @@ Column {
         id: head
         property string key
         height: 32
-        hoverEnabled: true
+        hoverEnabled: !Theme.phone
         onClicked: table.by(key)
         contentItem: Text {
             text: head.text + (table.sort !== head.key ? "" : table.down ? " ↓" : " ↑")
             color: head.hovered || table.sort === head.key ? Theme.text : Theme.dim
-            font.pixelSize: 13
+            font.pixelSize: Theme.small
             verticalAlignment: Text.AlignVCenter
         }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -104,7 +104,7 @@ Column {
             readonly property bool opens: modelData.kind !== "cash"
             width: table.width
             height: 54
-            hoverEnabled: true
+            hoverEnabled: !Theme.phone
             focusPolicy: opens ? Qt.StrongFocus : Qt.NoFocus
             Accessible.name: `About ${modelData.symbol || modelData.name}`
             onClicked: if (opens) table.opened(modelData)
@@ -140,7 +140,7 @@ Column {
                         text: line.modelData.name
                         textFormat: Text.PlainText
                         color: Theme.dim
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.tiny
                         elide: Text.ElideRight
                     }
                 }
@@ -163,7 +163,7 @@ Column {
                             visible: text !== ""
                             text: one.says[1]
                             color: one.modelData.key === "value" ? Theme.dim : one.says[2]
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.tiny
                             font.features: ({ "tnum": 1 })
                         }
                     }

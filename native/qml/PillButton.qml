@@ -12,18 +12,18 @@ AbstractButton {
     readonly property color ink: danger && !hold ? "#ffffff" : danger ? Theme.bad : primary ? Theme.actionInk : Theme.text
     signal held
 
-    implicitHeight: 34
+    implicitHeight: Theme.tap
     leftPadding: 16
     rightPadding: 16
-    hoverEnabled: true
+    hoverEnabled: !Theme.phone
     enabled: !working
     opacity: !enabled && !working ? 0.45 : hovered && (primary || danger) ? 0.85 : 1
     background: Item {
         Rectangle {
             anchors.centerIn: parent
-            width: button.working ? 34 : parent.width
+            width: button.working ? height : parent.width
             height: parent.height
-            radius: 17
+            radius: height / 2
             color: button.danger && !button.hold ? "#c42b2c" : button.primary ? Theme.action : button.hovered ? Theme.soft : "transparent"
             border.color: button.visualFocus ? Theme.series[0] : button.hold ? Theme.bad : Theme.strong
             border.width: button.visualFocus ? 2 : button.primary || button.danger && !button.hold ? 0 : 1
@@ -32,7 +32,7 @@ AbstractButton {
         Hold {
             target: button
             on: button.hold
-            radius: 17
+            radius: button.height / 2
             onDone: button.held()
         }
     }
@@ -42,6 +42,8 @@ AbstractButton {
         Text {
             id: words
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width)
+            elide: Text.ElideRight
             text: button.text
             color: button.ink
             opacity: button.working ? 0 : 1

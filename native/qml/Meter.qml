@@ -38,7 +38,7 @@ SettingRow {
             visible: meter.own > 0
             text: `Model engine ${Store.gigabytes(meter.engine)}, everything else ${Store.gigabytes(meter.used - meter.own)}`
             color: Theme.dim
-            font.pixelSize: 12
+            font.pixelSize: Theme.tiny
         }
     }
 }

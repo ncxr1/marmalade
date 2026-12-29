@@ -203,7 +203,7 @@ Column {
         Text {
             text: "Figures match what was looked up"
             color: Theme.dim
-            font.pixelSize: 13
+            font.pixelSize: Theme.small
         }
     }
     Rectangle {
@@ -228,7 +228,7 @@ Column {
                    answer.links.length ? "Its own links, not from anything it looked up: " + answer.links.join(", ") : ""].filter(Boolean).join("\n")
             textFormat: Text.PlainText
             color: Theme.warn
-            font.pixelSize: 13
+            font.pixelSize: Theme.small
             wrapMode: Text.Wrap
         }
     }
@@ -238,14 +238,14 @@ Column {
         visible: !answer.live && answer.researched && answer.message.content !== ""
         width: Math.min(440, parent.width)
         height: 62
-        hoverEnabled: true
+        hoverEnabled: !Theme.phone
         text: "Open the PDF"
         onClicked: {
             if (!saved?.path)
                 saved = Writer.savePdf(answer.title, answer.message.content, answer.message.created_at,
                     answer.charts.filter((c, i) => answer.placed.includes(c.title.toLowerCase()) && answer.charts.findIndex(o => o.title === c.title) === i), answer.missing);
             if (saved.path)
-                Qt.openUrlExternally("file://" + encodeURI(saved.path));
+                Writer.openPdf(saved.path);
         }
         background: Rectangle {
             radius: 14
@@ -277,7 +277,7 @@ Column {
                     width: parent.width
                     text: pdf.saved?.problem || (pdf.saved ? "Saved in Downloads" : "Open the PDF")
                     color: pdf.saved?.problem ? Theme.bad : Theme.dim
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.tiny
                     elide: Text.ElideRight
                 }
             }
@@ -292,7 +292,7 @@ Column {
     }
     Row {
         visible: !answer.live
-        opacity: answer.last || over.hovered ? 1 : 0
+        opacity: answer.last || over.hovered || Theme.phone ? 1 : 0
         leftPadding: -8
         IconButton {
             visible: answer.message.content !== ""

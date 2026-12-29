@@ -35,4 +35,5 @@ public:
     /// Saves it in Downloads. Gives the file's path, or the problem.
     Q_INVOKABLE QVariantMap savePdf(const QString &title, const QString &content, const QString &created, const QVariantList &charts,
                                     const QStringList &figures) const;
+    Q_INVOKABLE bool openPdf(const QString &path) const;
 };

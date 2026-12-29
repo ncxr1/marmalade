@@ -74,8 +74,8 @@ Rectangle {
         }
         IconButton {
             anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 10 }
-            glyph: "sidebar"
-            text: "Hide sidebar"
+            glyph: Theme.phone ? "close" : "sidebar"
+            text: Theme.phone ? "Close" : "Hide sidebar"
             onClicked: sidebar.hidden()
         }
     }
@@ -87,7 +87,10 @@ Rectangle {
             glyph: "edit"
             mark: here
             active: Store.page === "chat" && Store.open === ""
-            onClicked: Store.go("")
+            onClicked: {
+                Store.go("");
+                Store.side = false;
+            }
         }
         SideRow {
             visible: !wide.visible
@@ -102,7 +105,7 @@ Rectangle {
             id: wide
             visible: sidebar.searching || width > 36
             width: sidebar.searching ? parent.width : 36
-            height: 36
+            height: Theme.row
             radius: 9
             color: Theme.hover
             clip: true
@@ -147,6 +150,7 @@ Rectangle {
             onClicked: Store.goPage("money")
         }
         SideRow {
+            visible: !Theme.phone
             text: "Portfolio"
             glyph: "portfolio"
             mark: here
@@ -160,13 +164,17 @@ Rectangle {
         width: undefined
         text: "Settings"
         glyph: "settings"
-        onClicked: Store.section = "general"
+        onClicked: {
+            Store.side = false;
+            Store.section = Theme.phone ? "menu" : "general";
+        }
     }
     Flickable {
         id: history
         anchors { top: top.bottom; bottom: bottom.top; bottomMargin: 4; left: parent.left; right: parent.right }
         contentHeight: list.height + 16
         clip: true
+        Reveal { area: history }
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: Bar {}
 
@@ -180,7 +188,7 @@ Rectangle {
                 visible: !sidebar.wanted
                 text: "Spaces"
                 color: Theme.dim
-                font.pixelSize: 12
+                font.pixelSize: Theme.tiny
                 leftPadding: 10
                 topPadding: 12
                 bottomPadding: 4
@@ -235,6 +243,7 @@ Rectangle {
                     if (!visible)
                         return;
                     visible = false;
+                    focus = false; // or a phone brings the keyboard back with the menu
                     if (name)
                         Client.call("POST", "/api/projects", { name }, (failed, made) => {
                             Store.problem = failed;
@@ -259,7 +268,7 @@ Rectangle {
                         visible: entry.index === 0 || sidebar.when(sidebar.shown[entry.index - 1]) !== entry.group
                         text: entry.group
                         color: Theme.dim
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.tiny
                         leftPadding: 10
                         topPadding: 14
                         bottomPadding: 4

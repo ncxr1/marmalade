@@ -97,19 +97,24 @@ Item {
         })
     }
 
+    TopBar {
+        id: top
+        visible: Theme.phone
+    }
     Flickable {
         id: scroller
-        anchors.fill: parent
+        anchors { fill: parent; topMargin: top.visible ? 48 : 0 }
         contentHeight: all.height + 60
+        Reveal { area: scroller }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: Bar {}
 
         Column {
             id: all
-            x: 32
-            y: 24
-            width: scroller.width - 64
+            x: Theme.margin
+            y: Theme.phone ? 8 : 24
+            width: scroller.width - 2 * Theme.margin
             spacing: 22
 
             Row {
@@ -121,6 +126,8 @@ Item {
                 }
                 Text {
                     visible: !page.renaming
+                    width: Math.min(implicitWidth, all.width - 24 - 2 * 44 - 36)
+                    elide: Text.ElideRight
                     anchors.verticalCenter: parent.verticalCenter
                     text: page.space?.name ?? "This space isn't there anymore."
                     textFormat: Text.PlainText
@@ -131,7 +138,7 @@ Item {
                 Field {
                     id: name
                     visible: page.renaming
-                    width: 320
+                    width: Math.min(320, all.width - 36)
                     onEditingFinished: {
                         if (page.renaming && text.trim() && text.trim() !== page.space.name)
                             page.save({ name: text.trim() });
@@ -193,8 +200,8 @@ Item {
                             id: one
                             required property var modelData
                             width: parent.width
-                            height: 40
-                            hoverEnabled: true
+                            height: Theme.phone ? 48 : 40
+                            hoverEnabled: !Theme.phone
                             onClicked: Store.go(modelData.id)
                             background: Rectangle {
                                 radius: 9
@@ -215,7 +222,7 @@ Item {
                                     anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 10 }
                                     text: Store.ago(one.modelData.updated_at)
                                     color: Theme.dim
-                                    font.pixelSize: 12
+                                    font.pixelSize: Theme.tiny
                                 }
                             }
                             HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -224,7 +231,7 @@ Item {
                     Text {
                         visible: !page.chats.length
                         width: parent.width
-                        text: "None yet. Ask something above, or move a chat here from its menu in the sidebar."
+                        text: Theme.phone ? "None yet. Ask something above, or hold a chat in the menu to move it here." : "None yet. Ask something above, or move a chat here from its menu in the sidebar."
                         color: Theme.dim
                         wrapMode: Text.Wrap
                     }
@@ -234,7 +241,7 @@ Item {
                     spacing: 10
                     Item {
                         width: parent.width
-                        height: 34
+                        height: Theme.tap
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "Files"
@@ -261,7 +268,7 @@ Item {
                             Text {
                                 visible: !page.files.length && !page.coming.length
                                 width: parent.width
-                                text: "Drop files here for this space's chats to read. PDF, Word, Excel, PowerPoint, CSV and text files work."
+                                text: (Theme.phone ? "Add files for this space's chats to read." : "Drop files here for this space's chats to read.") + " PDF, Word, Excel, PowerPoint, CSV and text files work."
                                 color: Theme.dim
                                 wrapMode: Text.Wrap
                             }
@@ -271,7 +278,7 @@ Item {
                                     id: file
                                     required property var modelData
                                     width: list.width
-                                    height: 34
+                                    height: Theme.tap
                                     Icon {
                                         anchors.verticalCenter: parent.verticalCenter
                                         name: "file"
@@ -291,7 +298,7 @@ Item {
                                         anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 40 }
                                         text: file.modelData.id ? page.size(file.modelData.size) : "Reading"
                                         color: Theme.dim
-                                        font.pixelSize: 12
+                                        font.pixelSize: Theme.tiny
                                     }
                                     IconButton {
                                         anchors { verticalCenter: parent.verticalCenter; right: parent.right }

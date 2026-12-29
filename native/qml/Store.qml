@@ -14,6 +14,7 @@ QtObject {
     property string open: "" // the chat on screen, or nothing for a new one
     property string spaceId: "" // the space on screen
     property string section: "" // of the settings, while they are open
+    property bool side: false // the sidebar, on a phone where it slides in
     property bool assistant: false // beside the Money and Portfolio pages
     property string mode: "" // of a new chat, once chosen
     property var threads: ({})
@@ -36,10 +37,6 @@ QtObject {
 
     readonly property Connections client: Connections {
         target: Client
-        function onStateChanged() {
-            if (Client.ready)
-                store.refresh();
-        }
         function onEvent(chat, name, data) { store.take(chat, name, data); }
         function onEnded(chat, problem, stopped) { store.finish(chat, problem, stopped); }
     }
@@ -51,7 +48,7 @@ QtObject {
     readonly property Timer watching: Timer {
         interval: store.engine && store.engine.state === "loading" ? 1000 : 5000
         repeat: true
-        running: Client.ready
+        running: true
         onTriggered: Client.call("GET", "/api/engine", null, (problem, found) => {
             if (problem)
                 return;
@@ -62,6 +59,7 @@ QtObject {
         })
     }
 
+    Component.onCompleted: refresh()
     onSettingsChanged: if (settings) Theme.choice = settings.theme
 
     function refresh() {
@@ -326,7 +324,7 @@ QtObject {
         const bare = name.replace(/[-_.]?(UD-)?I?Q\d+(_\w+)*$/i, "").replace(/[-_]/g, " ");
         return bare.charAt(0).toUpperCase() + bare.slice(1);
     }
-    readonly property string keyPlace: all?.key_place === "keyring" ? "your system's keyring" : "a private file in the data folder"
+    readonly property string keyPlace: all?.key_place === "phone" ? "this phone's own key store" : all?.key_place === "keyring" ? "your system's keyring" : "a private file in the data folder"
     readonly property var chosen: !all ? null : (outside ? all.engine_offers.find(m => m.id === all.engine_model) : all.models.find(m => m.file === all.model_file)) ?? null
     readonly property bool canThink: chosen?.thinking !== false
     readonly property bool outside: settings !== null && settings.engine_source === "external"
@@ -344,13 +342,15 @@ QtObject {
         if (!all || !engine)
             return "";
         if (outside)
-            return engine.state === "running" ? "" : all.engine_away ? "not connected" : "not running";
+            return engine.state === "running" ? "" : all.engine_away ? "not connected" : Theme.phone ? "not set up" : "not running";
         return engine.state === "loading" ? "loading" : engine.state === "failed" ? "stopped by itself" : "";
     }
     /// What stands in the way of an answer.
     readonly property string hurdle: {
         if (!all || !engine)
             return "";
+        if (Theme.phone && !settings.engine_model && engine.state !== "running")
+            return "Set up a model in Settings to start chatting.";
         if (outside && engine.state !== "running")
             return engine.error || `Nothing is answering at ${settings.engine_url}.`;
         if (outside && !engine.model)

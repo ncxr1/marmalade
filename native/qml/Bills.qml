@@ -20,10 +20,11 @@ Column {
     }
     Item {
         width: parent.width
-        height: 34
+        height: Theme.phone ? summary.height + 54 : 34
         Text {
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 150
+            id: summary
+            anchors.verticalCenter: Theme.phone ? undefined : parent.verticalCenter
+            width: parent.width - (Theme.phone ? 0 : 150)
             text: page.money.recurring.length
                 ? `${page.money.recurring.length} recurring ${page.money.recurring.length === 1 ? "payment" : "payments"}, about ${Store.amount(page.money.recurring.reduce((sum, r) => sum + r.monthly, 0), page.currency)} a month.`
                 : "Utilities, subscriptions and anything paid regularly show up here."
@@ -31,7 +32,7 @@ Column {
             wrapMode: Text.Wrap
         }
         PillButton {
-            anchors.right: parent.right
+            anchors { right: Theme.phone ? undefined : parent.right; bottom: parent.bottom }
             text: "Add recurring"
             onClicked: sheet.show(null)
         }
@@ -46,10 +47,10 @@ Column {
                 readonly property string tag: modelData.was !== null ? `Was ${Store.amount(modelData.was, page.currency)}`
                     : modelData.quiet && modelData.last ? `Last paid ${Writer.date(modelData.last)}, so it isn't in the total` : ""
                 width: page.width
-                height: 54
+                height: Theme.phone ? 66 : 54
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - (page.roomy ? 640 : 300)
+                    width: parent.width - (Theme.phone ? cost.width + 60 : page.roomy ? 640 : 300)
                     spacing: 1
                     TextButton {
                         width: Math.min(implicitWidth, parent.width)
@@ -61,9 +62,9 @@ Column {
                     Text {
                         visible: text !== ""
                         width: parent.width
-                        text: line.tag
+                        text: [Theme.phone && line.modelData.next ? `Next ${Writer.date(line.modelData.next)}` : "", line.tag].filter(Boolean).join(". ")
                         color: Theme.dim
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.tiny
                         elide: Text.ElideRight
                     }
                 }
@@ -84,12 +85,14 @@ Column {
                     color: Theme.dim
                 }
                 Text {
+                    visible: !Theme.phone
                     anchors.verticalCenter: parent.verticalCenter
                     x: parent.width - 290
                     text: line.modelData.next ? Writer.date(line.modelData.next) : "–"
                     color: Theme.text
                 }
                 Text {
+                    id: cost
                     anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 44 }
                     text: Store.amount(line.modelData.amount, page.currency)
                     color: Theme.text

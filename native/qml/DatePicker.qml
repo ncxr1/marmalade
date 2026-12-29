@@ -18,7 +18,7 @@ AbstractButton {
 
     implicitHeight: 34
     implicitWidth: 200
-    hoverEnabled: true
+    hoverEnabled: !Theme.phone
     text: value ? Writer.date(value) : none
     onClicked: {
         const [year, at] = (value || today).split("-").map(Number);
@@ -48,7 +48,7 @@ AbstractButton {
 
     Drop {
         id: menu
-        width: 276
+        wide: 276
         padding: 12
         contentItem: Column {
             spacing: 6
@@ -81,7 +81,7 @@ AbstractButton {
                         horizontalAlignment: Text.AlignHCenter
                         text: modelData
                         color: Theme.dim
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.tiny
                     }
                 }
             }
@@ -96,7 +96,7 @@ AbstractButton {
                         readonly property bool on: iso === picker.value
                         width: 36
                         height: 32
-                        hoverEnabled: true
+                        hoverEnabled: !Theme.phone
                         enabled: iso >= picker.today
                         opacity: !enabled ? 0.3 : modelData.getMonth() === picker.month.getMonth() ? 1 : 0.55
                         text: String(modelData.getDate())

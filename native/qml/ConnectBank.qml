@@ -76,7 +76,8 @@ Column {
         color: connect.busy ? Theme.dim : Theme.bad
         wrapMode: Text.Wrap
     }
-    Row {
+    Flow {
+        width: parent.width
         visible: !connect.sample
         spacing: 20
         TextButton {

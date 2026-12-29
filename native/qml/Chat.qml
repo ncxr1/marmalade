@@ -18,7 +18,7 @@ Item {
     readonly property var thread: Store.threads[chatId] ?? Store.blank
     readonly property bool compact: width < 560
     readonly property bool empty: !chatId || (thread.loaded && !thread.messages.length && !thread.reply && !thread.problem)
-    readonly property real column: Math.min(1720, width) - (compact ? 32 : 64)
+    readonly property real column: Math.min(1720, width) - (Theme.phone ? 24 : compact ? 32 : 64)
     property bool wanted: false // Research, for a chat that isn't there yet
     readonly property bool research: chatId ? Boolean(Store.chats.find(c => c.id === chatId)?.research) : wanted
     property bool pinned: true // follow the answer while it is written
@@ -35,13 +35,14 @@ Item {
         pinned = true;
         wanted = false;
         Qt.callLater(follow);
-        if (visible)
+        if (visible && !Theme.phone) // where it brings up the keyboard
             composer.focusField();
     }
 
     Column {
         id: welcome
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: composer.top; bottomMargin: 24 }
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Theme.phone ? Math.max(8, (ideas.y - height) / 2) : composer.y - height - 24
         width: Math.min(900, chat.column)
         visible: chat.empty
         Text {
@@ -49,7 +50,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             text: chat.greeting
             color: Theme.text
-            font.pixelSize: chat.compact ? 20 : 26
+            font.pixelSize: Theme.phone ? 28 : chat.compact ? 20 : 26
             wrapMode: Text.Wrap
         }
     }
@@ -127,7 +128,7 @@ Item {
                 visible: text !== ""
                 text: chat.thread.note
                 color: Theme.dim
-                font.pixelSize: 13
+                font.pixelSize: Theme.small
                 wrapMode: Text.Wrap
             }
             Row {
@@ -168,7 +169,7 @@ Item {
         id: composer
         anchors.horizontalCenter: parent.horizontalCenter
         width: chat.empty ? Math.min(900, chat.column) : chat.column
-        y: chat.empty ? (chat.height - height) * 0.46 : chat.height - height - 16
+        y: chat.empty && !Theme.phone ? (chat.height - height) * 0.46 : chat.height - height - (Theme.phone ? 10 : 16)
         chatId: chat.chatId
         mode: chat.mode
         modes: chat.modes
@@ -184,19 +185,22 @@ Item {
     }
     Flow {
         id: ideas
-        anchors { top: composer.bottom; topMargin: 16; horizontalCenter: parent.horizontalCenter }
+        anchors.horizontalCenter: Theme.phone ? undefined : parent.horizontalCenter
+        x: composer.x
+        y: Theme.phone ? composer.y - height - 12 : composer.y + composer.height + 16
         width: {
             let wide = -spacing;
             for (const child of children)
                 wide += child.implicitWidth > 0 ? child.implicitWidth + spacing : 0;
             return Math.min(composer.width, wide);
         }
-        visible: chat.empty
+        visible: chat.empty && (!Theme.phone || chat.height > 420) // there is no room above a keyboard
         spacing: 8
         Repeater {
             model: chat.ideas
             PillButton {
                 required property string modelData
+                width: Math.min(implicitWidth, composer.width)
                 text: modelData
                 onClicked: chat.send(modelData)
             }

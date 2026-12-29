@@ -126,6 +126,7 @@ def test_a_table_in_a_pdf_keeps_its_rows(monkeypatch: pytest.MonkeyPatch) -> Non
     assert files.read("a.docx", b"") == torn and len(given) == 1
 
 
+@pytest.mark.python_only
 def test_a_file_that_is_too_large_is_refused(
     client: TestClient, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

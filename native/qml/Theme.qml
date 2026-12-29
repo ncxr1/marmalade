@@ -6,6 +6,13 @@ QtObject {
     property string choice: "system" // set from the settings
     readonly property bool dark: choice === "dark" || (choice !== "light" && Application.styleHints.colorScheme === Qt.Dark)
 
+    property bool phone: false // a narrow screen, used with a thumb
+    readonly property int margin: phone ? 16 : 32 // beside a page
+    readonly property int row: phone ? 48 : 36
+    readonly property int tap: phone ? 44 : 34
+    readonly property int small: phone ? 14 : 13
+    readonly property int tiny: phone ? 13 : 12
+
     readonly property color bg: dark ? "#212121" : "#ffffff"
     readonly property color side: dark ? "#181818" : "#f9f9f9"
     readonly property color raised: dark ? "#2c2c2c" : "#ffffff"

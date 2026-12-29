@@ -71,7 +71,8 @@ PageFrame {
     Segments {
         visible: page.filled
         value: page.tab
-        tight: parent.width < 480
+        tight: !Theme.phone && parent.width < 480
+        room: parent.width
         options: [["overview", "Overview"], ["transactions", "Transactions"], ["budgets", "Budgets"], ["bills", "Recurring"], ["accounts", "Accounts"]]
         onChosen: tab => page.tab = tab
     }

@@ -7,15 +7,18 @@ AbstractButton {
 
     property color color: Theme.text
     property string glyph // shown after the words
+    property real widest: Infinity
 
     padding: 0
-    hoverEnabled: true
+    hoverEnabled: !Theme.phone
     contentItem: Row {
         spacing: 4
         Text {
+            width: Math.min(implicitWidth, button.widest - (button.glyph ? 18 : 0))
+            elide: Text.ElideRight
             text: button.text
             color: button.color
-            font.pixelSize: 14
+            font.pixelSize: Theme.phone ? 16 : 14
             font.underline: !button.glyph && button.hovered
         }
         Icon {

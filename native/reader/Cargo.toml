@@ -1,0 +1,17 @@
+[package]
+name = "marmalade-reader"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+anydoc = "=0.2.5"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+opt-level = "s"

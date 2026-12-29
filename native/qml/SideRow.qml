@@ -20,8 +20,8 @@ AbstractButton {
     Component.onCompleted: show()
 
     width: parent ? parent.width : implicitWidth
-    implicitHeight: 36
-    hoverEnabled: true
+    implicitHeight: Theme.row
+    hoverEnabled: !Theme.phone
     background: Rectangle {
         radius: 9
         color: row.active && !row.mark || row.hovered ? Theme.hover : "transparent"

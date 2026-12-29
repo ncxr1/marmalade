@@ -12,6 +12,7 @@ namespace {
 
 // Drawn on a grid of 24 by 24.
 const QHash<QString, QString> PATHS{
+    {u"menu"_s, u"M4.5 9h15M4.5 15h9.5"_s},
     {u"plus"_s, u"M12 5v14M5 12h14"_s},
     {u"search"_s, u"M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4"_s},
     {u"chat"_s, u"M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5Z"_s},

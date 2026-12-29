@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Opens the real window against a pretend server.
+// Opens the real window with a pretend engine.
 #include <QQmlApplicationEngine>
 #include <QQmlExpression>
 #include <QQmlExtensionPlugin>
@@ -11,7 +11,7 @@
 #include <functional>
 #include <memory>
 
-#include "server.h"
+#include "pretend.h"
 
 Q_IMPORT_QML_PLUGIN(MarmaladePlugin)
 using namespace Qt::StringLiterals;
@@ -19,7 +19,7 @@ using namespace Qt::StringLiterals;
 class Screens : public QObject {
     Q_OBJECT
 
-    Server m_server;
+    PretendEngine m_pretend;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     static inline QStringList s_problems;
 
@@ -63,9 +63,7 @@ class Screens : public QObject {
 private slots:
     void initTestCase()
     {
-        QVERIFY(m_server.listen(QHostAddress::LocalHost));
-        qputenv("MARMALADE_PORT", QByteArray::number(m_server.serverPort()));
-        m_server.read(QStringLiteral(SAMPLES));
+        m_pretend.read(QStringLiteral(SAMPLES));
         qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &, const QString &message) {
             if (type != QtDebugMsg && type != QtInfoMsg && message.contains(u".qml"))
                 s_problems << message;
@@ -87,20 +85,20 @@ private slots:
 
     void anAnswerArrives()
     {
-        m_server.stream = "event: delta\ndata: {\"content\": \"\", \"reasoning\": \"Hmm\"}\n\n"
+        m_pretend.stream = "event: delta\ndata: {\"content\": \"\", \"reasoning\": \"Hmm\"}\n\n"
                           "event: step\ndata: {\"id\": \"a\", \"name\": \"get_quote\", \"label\": \"Looking\"}\n\n"
                           "event: step\ndata: {\"id\": \"a\", \"name\": \"get_quote\", \"label\": \"Looking\", \"ok\": true, \"result\": \"5\", \"view\": "
                           "{\"type\": \"chart\", \"chart\": \"line\", \"title\": \"P\", \"unit\": \"money\", \"labels\": [\"2026-01-01\", \"2026-01-02\"], "
                           "\"series\": [{\"name\": \"P\", \"values\": [1, 2]}]}}\n\n"
                           "event: delta\ndata: {\"content\": \"It costs **$5** — caf\u00e9\", \"reasoning\": \"\"}\n\n"
                           "event: figures\ndata: {\"checked\": 1, \"missing\": [\"$5\"], \"links\": []}\n\nevent: trimmed\ndata: {}\n\n";
-        m_server.hold = true;
+        m_pretend.hold = true;
         run(u"Store.go('c1')"_s);
         QTRY_COMPARE(run(u"Store.thread.messages.length"_s).toInt(), 1);
         QCOMPARE(text(u"Store.openMode"_s), u"finance"_s);
         run(u"Store.send('c1', ' What does it cost? ', {}, null)"_s);
         QTRY_COMPARE(text(u"Store.thread.reply ? Store.thread.reply.content : ''"_s), u"It costs **$5** — café"_s);
-        QVERIFY(m_server.asked.contains(u"POST /api/conversations/c1/messages {\"content\":\"What does it cost?\"}"_s));
+        QVERIFY(m_pretend.saw(u"POST /api/conversations/c1/messages {\"content\":\"What does it cost?\"}"_s));
         QCOMPARE(run(u"Store.thread.reply.steps.length"_s).toInt(), 1);
         QCOMPARE(text(u"Store.thread.reply.reasoning"_s), u"Hmm"_s);
         QCOMPARE(run(u"Store.thread.messages.length"_s).toInt(), 2);
@@ -112,18 +110,18 @@ private slots:
         QCOMPARE(text(u"Store.thread.problem"_s), QString());
         QVERIFY(text(u"Store.thread.note"_s).startsWith(u"This chat is long"));
         QTRY_COMPARE(run(u"Store.thread.messages.length"_s).toInt(), 1);
-        m_server.hold = false;
+        m_pretend.hold = false;
     }
 
     void aNewChat()
     {
-        m_server.stream = "event: error\ndata: {\"message\": \"The model is busy.\"}\n\n";
-        m_server.answers[u"POST /api/conversations"_s] = json("{'id':'c2','title':'New','mode':'chat','project_id':null,'updated_at':'2026-01-02T10:00:00Z'}");
-        m_server.answers[u"GET /api/conversations/c2"_s] = json("{'messages':[]}");
+        m_pretend.stream = "event: error\ndata: {\"message\": \"The model is busy.\"}\n\n";
+        m_pretend.say(u"POST /api/conversations"_s, json("{'id':'c2','title':'New','mode':'chat','project_id':null,'updated_at':'2026-01-02T10:00:00Z'}"));
+        m_pretend.say(u"GET /api/conversations/c2"_s, json("{'messages':[]}"));
         run(u"Store.go('')"_s);
         run(u"Store.send('', 'Hello', { mode: 'chat', place: '', project_id: 's1' }, id => Store.go(id))"_s);
         QTRY_COMPARE(text(u"Store.open"_s), u"c2"_s);
-        QVERIFY(m_server.asked.contains(u"POST /api/conversations {\"mode\":\"chat\",\"place\":\"\",\"project_id\":\"s1\"}"_s));
+        QVERIFY(m_pretend.saw(u"POST /api/conversations {\"mode\":\"chat\",\"place\":\"\",\"project_id\":\"s1\"}"_s));
         QTRY_COMPARE(text(u"Store.thread.problem"_s), u"The model is busy."_s);
         QVERIFY(run(u"Store.thread.reply === null"_s).toBool());
     }
@@ -170,9 +168,9 @@ private slots:
 
     void research()
     {
-        m_server.answers[u"POST /api/conversations"_s] = json("{'id':'c3','title':'R','mode':'chat','research':true,'project_id':null,'updated_at':'2026-01-02T10:00:00Z'}");
-        m_server.answers[u"PATCH /api/conversations/c3"_s] = json("{}");
-        m_server.stream = "event: step\ndata: {\"id\": \"call1\", \"name\": \"research\", \"label\": \"Researching\"}\n\n"
+        m_pretend.say(u"POST /api/conversations"_s, json("{'id':'c3','title':'R','mode':'chat','research':true,'project_id':null,'updated_at':'2026-01-02T10:00:00Z'}"));
+        m_pretend.say(u"PATCH /api/conversations/c3"_s, json("{}"));
+        m_pretend.stream = "event: step\ndata: {\"id\": \"call1\", \"name\": \"research\", \"label\": \"Researching\"}\n\n"
                           "event: step\ndata: {\"id\": \"call1\", \"name\": \"research\", \"label\": \"Researching\", \"ok\": null, \"parts\": ["
                           "{\"label\": \"One?\", \"ok\": null, \"result\": \"\", \"steps\": []}, {\"label\": \"Two?\", \"ok\": null, \"result\": \"\", \"steps\": []}]}\n\n"
                           "event: status\ndata: {\"text\": \"Researching\"}\n\n"
@@ -181,14 +179,14 @@ private slots:
                           "\"args\": {\"url\": \"https://a.example\"}, \"ok\": true, \"result\": \"x\", \"view\": {\"type\": \"chart\", \"chart\": \"line\", "
                           "\"title\": \"Sales\", \"unit\": \"money\", \"labels\": [\"2026-01-01\", \"2026-01-02\"], \"series\": [{\"name\": \"S\", \"values\": [1, 2]}]}}}\n\n"
                           "event: part\ndata: {\"id\": \"call1\", \"part\": 1, \"ok\": true, \"result\": \"It grew.\", \"missing\": []}\n\n";
-        m_server.hold = true;
+        m_pretend.hold = true;
         run(u"Store.go('')"_s);
         QVERIFY(!run(u"research"_s, u"Composer"_s).toBool());
         run(u"researchChosen(true)"_s, u"Composer"_s);
         QVERIFY(run(u"research"_s, u"Composer"_s).toBool());
         run(u"send('Look into it')"_s, u"Chat"_s);
         QTRY_COMPARE(text(u"Store.thread.reply?.steps[0]?.parts?.[1].result ?? ''"_s), u"It grew."_s);
-        QVERIFY(m_server.asked.contains(u"POST /api/conversations {\"mode\":\"chat\",\"place\":\"\",\"project_id\":null,\"research\":true}"_s));
+        QVERIFY(m_pretend.saw(u"POST /api/conversations {\"mode\":\"chat\",\"place\":\"\",\"project_id\":null,\"research\":true}"_s));
         QCOMPARE(text(u"Store.thread.reply.status"_s), u"Researching"_s);
         QCOMPARE(run(u"Store.thread.reply.steps[0].parts[0].steps.length"_s).toInt(), 0);
         QCOMPARE(run(u"Store.thread.reply.steps[0].parts[1].steps.length"_s).toInt(), 1);
@@ -200,14 +198,14 @@ private slots:
         // The saved answer has a PDF, and its chart stands in the text. An answer without research has no PDF.
         run(u"Client.stop('c3')"_s);
         QTRY_VERIFY(run(u"Store.thread.reply === null"_s).toBool());
-        m_server.hold = false;
+        m_pretend.hold = false;
         run(u"Store.put('c3', { loaded: true, messages: [Object.assign({}, Store.threads.c3.messages[1], { id: 7, content: '# R\\nIt grew.\\n[chart: sales]' })] })"_s);
         QTest::qWait(150);
         QVERIFY(run(u"researched"_s, u"AssistantMessage"_s).toBool());
         QCOMPARE(run(u"charts.length"_s, u"AssistantMessage"_s).toInt(), 1);
         QVERIFY(part(u"ChartView"_s));
         run(u"researchChosen(false)"_s, u"Composer"_s);
-        QTRY_VERIFY(m_server.asked.contains(u"PATCH /api/conversations/c3 {\"research\":false}"_s));
+        QTRY_VERIFY(m_pretend.saw(u"PATCH /api/conversations/c3 {\"research\":false}"_s));
         QVERIFY(!run(u"research"_s, u"Composer"_s).toBool());
         run(u"Store.go('')"_s);
 
@@ -233,11 +231,11 @@ private slots:
         run(u"tab = 'transactions'"_s, u"MoneyPage"_s);
         QTRY_COMPARE(run(u"found ? found.items.length : 0"_s, u"Transactions"_s).toInt(), 2);
         run(u"filterChosen({ category: 'Dining' })"_s, u"Transactions"_s);
-        QTRY_VERIFY(m_server.asked.contains(u"GET /api/money/transactions?category=Dining&limit=100"_s));
-        m_server.answers[u"PATCH /api/money/transactions/1"_s] = "{}";
+        QTRY_VERIFY(m_pretend.saw(u"GET /api/money/transactions?category=Dining&limit=100"_s));
+        m_pretend.say(u"PATCH /api/money/transactions/1"_s, "{}");
         run(u"choose(found.items[0], 'Utilities', false)"_s, u"Transactions"_s);
         QTRY_COMPARE(text(u"offer ? offer.category : ''"_s, u"Transactions"_s), u"Utilities"_s);
-        QVERIFY(m_server.asked.contains(u"PATCH /api/money/transactions/1 {\"category\":\"Utilities\",\"every\":false}"_s));
+        QVERIFY(m_pretend.saw(u"PATCH /api/money/transactions/1 {\"category\":\"Utilities\",\"every\":false}"_s));
 
         run(u"tab = 'budgets'"_s, u"MoneyPage"_s);
         QCOMPARE(run(u"rows[0].limit"_s, u"Budgets"_s).toInt(), 90);
@@ -247,17 +245,17 @@ private slots:
         run(u"show(null)"_s, u"BillSheet"_s);
         run(u"save()"_s, u"BillSheet"_s);
         QCOMPARE(text(u"problem"_s, u"BillSheet"_s), u"Choose who it's paid to."_s);
-        m_server.answers[u"PUT /api/money/bills"_s] = "{}";
+        m_pretend.say(u"PUT /api/money/bills"_s, "{}");
         run(u"show(Store.money.recurring[1])"_s, u"BillSheet"_s);
         run(u"due = '2027-02-01'; save()"_s, u"BillSheet"_s);
-        QTRY_VERIFY(m_server.asked.contains(u"PUT /api/money/bills {\"amount\":900,\"cadence\":\"monthly\",\"due\":\"2027-02-01\",\"merchant\":\"Rent\"}"_s));
+        QTRY_VERIFY(m_pretend.saw(u"PUT /api/money/bills {\"amount\":900,\"cadence\":\"monthly\",\"due\":\"2027-02-01\",\"merchant\":\"Rent\"}"_s));
         QTRY_VERIFY(!run(u"visible"_s, u"BillSheet"_s).toBool());
 
         run(u"tab = 'accounts'"_s, u"MoneyPage"_s);
         QTRY_VERIFY(part(u"Accounts"_s));
-        m_server.answers[u"PATCH /api/money/accounts/2"_s] = "{}";
+        m_pretend.say(u"PATCH /api/money/accounts/2"_s, "{}");
         run(u"show(Store.money.accounts[1]); kind = 'other'; away = true; save()"_s, u"AccountSheet"_s);
-        QTRY_VERIFY(m_server.asked.contains(u"PATCH /api/money/accounts/2 {\"hidden\":true,\"kind\":\"other\"}"_s));
+        QTRY_VERIFY(m_pretend.saw(u"PATCH /api/money/accounts/2 {\"hidden\":true,\"kind\":\"other\"}"_s));
         run(u"tab = 'overview'; Store.assistant = true"_s, u"MoneyPage"_s);
         QTRY_COMPARE(text(u"chatId"_s, u"MoneyPage"_s), u"c1"_s); // the page's own chat
         QTest::qWait(300);
@@ -299,18 +297,19 @@ private slots:
             QVERIFY(file.open(QIODevice::WriteOnly) && file.write(name) > 0);
         }
         // Files stay with the space they were added to, wherever the user goes meanwhile.
-        m_server.answers[u"POST /api/projects/s1/files"_s] = "{}";
+        m_pretend.say(u"POST /api/projects/s1/files"_s, "{}");
         run(u"add(['file://%1/one.txt', 'file://%1/two.txt'])"_s.arg(folder.path()), u"SpacePage"_s);
         run(u"Store.goSpace('s2')"_s);
-        QTRY_VERIFY(m_server.asked.contains(u"POST /api/projects/s1/files two.txt"_s));
-        QVERIFY(m_server.asked.contains(u"POST /api/projects/s1/files one.txt"_s));
+        QTRY_VERIFY(m_pretend.saw(u"POST /api/projects/s1/files two.txt"_s));
+        QVERIFY(m_pretend.saw(u"POST /api/projects/s1/files one.txt"_s));
         QTRY_COMPARE(run(u"reading.length + files.length"_s, u"SpacePage"_s).toInt(), 0);
     }
 
     void settings()
     {
+        const QByteArray before = m_pretend.says(u"GET /api/settings"_s);
         for (const auto source : {"external", "managed"}) {
-            m_server.answers[u"GET /api/settings"_s].replace("\"external\"", QByteArray("\"") + source + "\"");
+            m_pretend.say(u"GET /api/settings"_s, m_pretend.says(u"GET /api/settings"_s).replace("\"external\"", QByteArray("\"") + source + "\""));
             run(u"Store.refreshSettings()"_s);
             QTRY_COMPARE(text(u"Store.settings.engine_source"_s), QString::fromLatin1(source));
             for (const auto section : {"general", "chat", "model", "hardware", "sources", "finance", "data"}) {
@@ -320,6 +319,8 @@ private slots:
             }
         }
         run(u"Store.section = ''"_s);
+        m_pretend.say(u"GET /api/settings"_s, before);
+        run(u"Store.refreshSettings()"_s);
     }
 
     void colors()
@@ -347,12 +348,12 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, at);
         QTest::qWait(150);
         QVERIFY(run(u"opened"_s, u"Confirm"_s).toBool());
-        QVERIFY(!m_server.asked.contains(u"DELETE /api/money/connection"_s));
-        m_server.answers[u"DELETE /api/money/connection"_s] = json("{}");
+        QVERIFY(!m_pretend.saw(u"DELETE /api/money/connection"_s));
+        m_pretend.say(u"DELETE /api/money/connection"_s, json("{}"));
         QTest::mouseMove(window, at);
         QTest::mousePress(window, Qt::LeftButton, {}, at);
         QTRY_VERIFY(button->property("pressed").toBool());
-        QTRY_VERIFY(m_server.asked.contains(u"DELETE /api/money/connection"_s));
+        QTRY_VERIFY(m_pretend.saw(u"DELETE /api/money/connection"_s));
         QTest::mouseRelease(window, Qt::LeftButton, {}, at);
         QVERIFY(!run(u"visible"_s, u"Confirm"_s).toBool() || !run(u"opened"_s, u"Confirm"_s).toBool());
         run(u"Store.section = ''"_s);
@@ -360,7 +361,7 @@ private slots:
 
     void hiddenAmounts()
     {
-        m_server.answers[u"GET /api/settings"_s].replace("\"hide_amounts\": false", "\"hide_amounts\": true");
+        m_pretend.say(u"GET /api/settings"_s, m_pretend.says(u"GET /api/settings"_s).replace("\"hide_amounts\": false", "\"hide_amounts\": true"));
         run(u"Store.refreshSettings()"_s);
         QTRY_VERIFY(run(u"Store.hidden"_s).toBool());
         QCOMPARE(text(u"Store.amount(5)"_s), u"••••"_s);
@@ -379,6 +380,55 @@ private slots:
         run(u"Store.goPage('portfolio')"_s);
         QTest::qWait(200);
         QCOMPARE(text(u"cell(rows[0], 'value')[0]"_s, u"Holdings"_s), u"••••"_s);
+    }
+
+    /// Everything again the way it is on a phone. With MARMALADE_SHOTS set to a folder it leaves pictures there.
+    void onAPhone()
+    {
+        m_engine.reset();
+        const QFont before = QGuiApplication::font();
+        QFont font = before;
+        font.setPixelSize(17);
+        QGuiApplication::setFont(font);
+        m_engine = std::make_unique<QQmlApplicationEngine>();
+        m_engine->setInitialProperties({{u"phone"_s, true}, {u"width"_s, 384}, {u"height"_s, 800}});
+        m_engine->loadFromModule("Marmalade", "Main");
+        QCOMPARE(m_engine->rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+        QTRY_COMPARE(text(u"Store.modelName"_s), u"Some model"_s);
+        const QString shots = qEnvironmentVariable("MARMALADE_SHOTS");
+        const auto look = [&](const QString &name) {
+            QTest::qWait(shots.isEmpty() ? 20 : 500);
+            if (!shots.isEmpty())
+                window->grabWindow().save(shots + u'/' + name + u".png"_s);
+        };
+        look(u"new"_s);
+        run(u"Store.side = true"_s);
+        look(u"menu"_s);
+        QVERIFY(run(u"back()"_s).toBool());
+        run(u"Store.go('c1')"_s);
+        QTRY_COMPARE(run(u"Store.thread.messages.length"_s).toInt(), 1);
+        look(u"chat"_s);
+        run(u"Store.goPage('money')"_s);
+        QTRY_VERIFY(part(u"MoneyOverview"_s));
+        for (const QString &tab : {u"overview"_s, u"transactions"_s, u"budgets"_s, u"bills"_s, u"accounts"_s}) {
+            run(u"tab = '%1'"_s.arg(tab), u"MoneyPage"_s);
+            look(u"money-"_s + tab);
+        }
+        run(u"Store.assistant = true"_s);
+        look(u"money-ask"_s);
+        QVERIFY(run(u"back()"_s).toBool());
+        QVERIFY(!run(u"Store.assistant"_s).toBool());
+        run(u"Store.goSpace(Store.spaces[0].id)"_s);
+        look(u"space"_s);
+        for (const QString &section : {u"menu"_s, u"general"_s, u"chat"_s, u"model"_s, u"sources"_s, u"finance"_s, u"data"_s}) {
+            run(u"Store.section = '%1'"_s.arg(section));
+            look(u"settings-"_s + section);
+        }
+        run(u"Store.section = ''"_s);
+        QVERIFY(run(u"back()"_s).toBool());
+        QVERIFY(!run(u"back()"_s).toBool()); // from a new chat it leaves the app
+        QGuiApplication::setFont(before);
     }
 };
 

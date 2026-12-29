@@ -66,7 +66,7 @@ Column {
         spacing: 8
         Field {
             id: search
-            width: 260
+            width: Theme.phone ? parent.width : 260
             placeholderText: "Search transactions"
             Component.onCompleted: text = page.filter.search
             onTextEdited: typing.restart()
@@ -102,7 +102,7 @@ Column {
     }
     Text {
         visible: page.saved !== ""
-        text: `Saved in Downloads as ${page.saved.split("/").pop()}.`
+        text: Theme.phone ? "Saved in Downloads." : `Saved in Downloads as ${page.saved.split("/").pop()}.`
         color: Theme.dim
     }
     Rectangle {
@@ -141,21 +141,23 @@ Column {
                 readonly property var one: page.found.items[index] ?? ({ date: "", merchant: "", description: "", category: "", account: "", amount: 0, currency: "USD" })
                 readonly property bool told: one.description.toLowerCase() !== one.merchant.toLowerCase()
                 width: page.width
-                height: told ? 54 : 42
+                height: Theme.phone ? 72 : told ? 54 : 42
                 Text {
+                    visible: !Theme.phone
                     anchors.verticalCenter: parent.verticalCenter
                     width: 110
                     text: Writer.date(line.one.date)
                     color: Theme.dim
                 }
                 Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 116
-                    width: parent.width - 116 - (page.roomy ? 520 : 280)
+                    anchors.verticalCenter: Theme.phone ? undefined : parent.verticalCenter
+                    x: Theme.phone ? 0 : 116
+                    y: Theme.phone ? 9 : 0
+                    width: Theme.phone ? parent.width - amount.width - 16 : parent.width - 116 - (page.roomy ? 520 : 280)
                     Row {
                         spacing: 8
                         Text {
-                            width: Math.min(implicitWidth, line.width - 116 - (page.roomy ? 520 : 280) - (line.one.pending ? 70 : 0))
+                            width: Math.min(implicitWidth, parent.parent.width - (line.one.pending ? 70 : 0))
                             text: line.one.merchant || "–"
                             textFormat: Text.PlainText
                             color: Theme.text
@@ -165,23 +167,30 @@ Column {
                             visible: line.one.pending === true
                             text: "Pending"
                             color: Theme.dim
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.tiny
                         }
                     }
                     Text {
-                        visible: line.told
+                        visible: line.told && !Theme.phone
                         width: parent.width
                         text: line.one.description
                         textFormat: Text.PlainText
                         color: Theme.dim
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.tiny
                         elide: Text.ElideRight
                     }
                 }
+                Text {
+                    visible: Theme.phone
+                    y: 42
+                    text: Writer.date(line.one.date)
+                    color: Theme.dim
+                    font.pixelSize: Theme.small
+                }
                 Picker {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: parent.width - (page.roomy ? 510 : 270)
-                    width: 150
+                    anchors { verticalCenter: Theme.phone ? undefined : parent.verticalCenter; bottom: Theme.phone ? parent.bottom : undefined }
+                    x: parent.width - (Theme.phone ? width - 2 : page.roomy ? 510 : 270)
+                    width: Theme.phone ? implicitWidth : 150
                     plain: true
                     value: line.one.category
                     options: page.categories
@@ -198,7 +207,9 @@ Column {
                     elide: Text.ElideRight
                 }
                 Text {
-                    anchors { verticalCenter: parent.verticalCenter; right: parent.right }
+                    id: amount
+                    anchors { verticalCenter: Theme.phone ? undefined : parent.verticalCenter; right: parent.right }
+                    y: Theme.phone ? 9 : 0
                     text: (line.one.amount > 0 && !Store.hidden ? "+" : "") + Store.amount(line.one.amount, line.one.currency)
                     color: line.one.amount > 0 && !Store.hidden ? Theme.good : Theme.text
                     font.features: ({ "tnum": 1 })

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The jar, as Android wants it for notifications: one color, on nothing. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="216" android:viewportHeight="216">
+    <path android:fillColor="#fff" android:fillType="evenOdd"
+        android:pathData="M63 12h90a13 13 0 0 1 13 13v10a13 13 0 0 1 -13 13h-90a13 13 0 0 1 -13 -13v-10a13 13 0 0 1 13 -13z M58 60h100c28 0 44 22 44 50v50c0 28 -18 46 -46 46h-96c-28 0 -46 -18 -46 -46v-50c0 -28 16 -50 44 -50z M72 92h20v74h-20z M124 92h20v74h-20z" />
+</vector>

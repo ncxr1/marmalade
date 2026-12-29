@@ -24,15 +24,16 @@ Item {
     readonly property bool choosing: menu.item?.visible ?? false
 
     width: parent ? parent.width : 0
-    height: 36
+    height: Theme.row
 
     AbstractButton {
         id: button
         anchors.fill: parent
         visible: !row.renaming
-        hoverEnabled: true
+        hoverEnabled: !Theme.phone
         text: row.chat.title
         onClicked: Store.go(row.chat.id)
+        onPressAndHold: if (Theme.phone) more.clicked()
         background: Rectangle {
             radius: 9
             color: row.active && !row.mark || button.hovered || more.hovered || row.choosing ? Theme.hover : "transparent"
@@ -92,7 +93,7 @@ Item {
             id: popup
             parent: more
             atRight: true
-            width: 200
+            wide: 200
             onClosed: row.moving = false
             contentItem: Column {
                 MenuRow {

@@ -10,6 +10,7 @@ Item {
     property bool canEdit: false
     property bool editing: false
     property bool copied: false
+    property bool touched: false // on a phone, a tap shows what can be done with it
 
     implicitHeight: (editing ? editor.height : bubble.height + 34) + 14
 
@@ -34,14 +35,19 @@ Item {
             font.pixelSize: 16
             wrapMode: TextEdit.Wrap
             readOnly: true
+            enabled: !Theme.phone
             selectByMouse: true
             selectionColor: Theme.selection
             selectedTextColor: Theme.text
         }
+        TapHandler {
+            enabled: Theme.phone
+            onTapped: item.touched = !item.touched
+        }
     }
     Row {
         anchors { right: parent.right; top: bubble.bottom; topMargin: 2 }
-        visible: !item.editing && over.hovered
+        visible: !item.editing && (Theme.phone ? item.touched : over.hovered)
         IconButton {
             glyph: item.copied ? "check" : "copy"
             text: item.copied ? "Copied" : "Copy"

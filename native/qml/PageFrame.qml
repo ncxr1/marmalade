@@ -18,15 +18,29 @@ Item {
     readonly property string latest: Store.chats.find(c => c.place === place)?.id ?? ""
     readonly property string chatId: chosen === undefined || (chosen && !Store.chats.some(c => c.id === chosen)) ? latest : chosen
 
+    TopBar {
+        id: top
+        visible: Theme.phone
+        title: frame.title
+        IconButton {
+            glyph: Store.hidden ? "eyeOff" : "eye"
+            text: Store.hidden ? "Show amounts" : "Hide amounts"
+            color: Theme.text
+            onClicked: Store.set({ hide_amounts: !Store.hidden })
+        }
+    }
     Flickable {
         id: scroller
-        anchors { fill: parent; rightMargin: side.visible ? side.width : 0 }
+        anchors { fill: parent; topMargin: top.visible ? top.height : 0; bottomMargin: ask.visible ? ask.height + 20 : 0
+            rightMargin: side.visible && !Theme.phone ? side.width : 0 }
         contentHeight: body.y + body.height + 60
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: Bar {}
+        Reveal { area: scroller }
 
         Text {
+            visible: !Theme.phone
             x: 32
             y: 20
             text: frame.title
@@ -35,53 +49,65 @@ Item {
             font.bold: true
         }
         Row {
-            anchors { right: parent.right; rightMargin: 32 }
-            y: 18
+            anchors { right: parent.right; rightMargin: Theme.margin }
+            y: Theme.phone ? 6 : 18
             spacing: 6
             Row {
                 id: extra
                 spacing: 6
             }
             IconButton {
+                visible: !Theme.phone
                 anchors.verticalCenter: parent.verticalCenter
                 glyph: Store.hidden ? "eyeOff" : "eye"
                 text: Store.hidden ? "Show amounts" : "Hide amounts"
                 onClicked: Store.set({ hide_amounts: !Store.hidden })
             }
             PillButton {
+                visible: !Theme.phone
                 text: "Assistant"
                 primary: Store.assistant
                 onClicked: Store.assistant = !Store.assistant
             }
         }
         Ghost {
-            x: 32
-            y: 72
+            x: Theme.margin
+            y: body.y
             width: body.width
             waiting: frame.waiting
         }
         Column {
             id: body
-            x: 32
-            y: 72
-            width: scroller.width - 64
+            x: Theme.margin
+            y: !Theme.phone ? 72 : extra.width > 0 ? 62 : 10
+            width: scroller.width - 2 * Theme.margin
             spacing: 28
             opacity: frame.waiting ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: 250 } }
         }
     }
+    PillButton { // opens the assistant, which has the whole screen on a phone
+        id: ask
+        visible: Theme.phone && !Store.assistant && !Qt.inputMethod.visible
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12; bottomMargin: 10 }
+        height: 52
+        text: frame.greeting
+        onClicked: Store.assistant = true
+    }
     Rectangle {
         id: side
         visible: Store.assistant
         anchors.right: parent.right
-        width: Math.min(460, frame.width * 0.45)
+        width: Theme.phone ? frame.width : Math.min(460, frame.width * 0.45)
         height: parent.height
         color: Theme.bg
         Rectangle {
+            visible: !Theme.phone
             width: 1
             height: parent.height
             color: Theme.line
         }
+        MouseArea { anchors.fill: parent } // what is under it isn't touched
         ModelMenu {
             x: 8
             y: 8

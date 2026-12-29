@@ -10,7 +10,7 @@ An AI chat app built for finance, from everyday budgeting to investment research
 
 ## What it does
 
-- **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or at any online service with an OpenAI-style address. It works out how each model likes to be asked, so none of them needs special settings.
+- **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or at any online service with an OpenAI-compatible address. It works out how each model likes to be asked, so none of them needs special settings.
 - **Shows what a model costs.** Settings, Hardware has live meters for memory, graphics memory and graphics load, with the model engine's share. Graphics readings need an NVIDIA card.
 - **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, recurring payments and every transaction. When a lender won't connect or a payment is missing, add it by hand.
 - **Follows your investments.** Holdings, gains, how concentrated you are, and your own return against the market. Prices are only fetched again when [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) says the market has been open. Click a holding for its price history and key figures. You can type in holdings your brokerage doesn't share.
@@ -28,10 +28,10 @@ The recommended way will be the ready-made app: an `.exe` for Windows and an `.A
 
 ### Build from source
 
-You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/) and Qt 6.8. It has been developed and tested on Debian Linux, where Qt is:
+You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs/) and Qt 6.8. It has been developed and tested on Debian Linux, where Qt is:
 
 ```bash
-sudo apt install cmake g++ ninja-build qt6-declarative-dev qt6-svg-plugins qml6-module-qtquick-controls qml6-module-qtquick-dialogs
+sudo apt install cmake g++ ninja-build libssl-dev qt6-declarative-dev qt6-svg-plugins qml6-module-qtquick-controls qml6-module-qtquick-dialogs
 ```
 
 Then:
@@ -56,8 +56,6 @@ To look around without connecting a bank, open Money and choose the sample data.
 | --- | --- |
 | `./app` | Builds what changed and opens Marmalade. |
 | `./check` | Runs every lint, type check and test. |
-
-The backend listens on `127.0.0.1` only, so nothing else on your network can reach it.
 
 ## Status
 

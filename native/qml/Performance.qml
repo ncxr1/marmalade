@@ -15,6 +15,7 @@ Section {
     control: Segments {
         visible: Boolean(section.found)
         tight: section.width < 300
+        room: section.width
         value: section.period
         options: [["1d", "1D"], ["1w", "1W"], ["1m", "1M"], ["3m", "3M"], ["1y", "1Y"], ["5y", "5Y"], ["all", "All"]]
         onChosen: period => section.period = period
@@ -94,7 +95,7 @@ Section {
                         Text {
                             text: stat.modelData.name
                             color: Theme.dim
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                         }
                         Text {
                             text: stat.modelData.value

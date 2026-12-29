@@ -11,15 +11,18 @@ Popup {
     default property alias parts: body.data
 
     parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(wide, parent ? parent.width - 40 : wide)
+    x: parent ? (parent.width - width) / 2 : 0
+    y: parent ? (parent.height - height) / (Theme.phone ? 1 : 2) : 0
+    width: !parent ? wide : Theme.phone ? parent.width : Math.min(wide, parent.width - 40)
     height: Math.min(implicitHeight, parent ? parent.height - 40 : 700)
-    padding: 22
+    padding: Theme.phone ? 18 : 22
     modal: true
     focus: true
     Overlay.modal: Rectangle { color: "#73000000" }
     background: Rectangle {
-        radius: 16
+        radius: Theme.phone ? 24 : 16
+        bottomLeftRadius: Theme.phone ? 0 : radius
+        bottomRightRadius: Theme.phone ? 0 : radius
         color: Theme.raised
         border.color: Theme.line
     }
@@ -41,10 +44,12 @@ Popup {
             onClicked: sheet.close()
         }
         Flickable {
+            id: pane
             y: 46
             width: parent.width + 16 // the scroll bar sits in the margin
             height: parent.height - 46
             contentHeight: body.height
+            Reveal { area: pane }
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: Bar {}

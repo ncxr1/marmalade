@@ -7,10 +7,10 @@ AbstractButton {
 
     readonly property var offers: Store.all ? Store.outside ? Store.all.engine_offers : Store.all.models : []
 
-    implicitHeight: 36
+    implicitHeight: Theme.phone ? 44 : 36
     leftPadding: 10
     rightPadding: 10
-    hoverEnabled: true
+    hoverEnabled: !Theme.phone
     text: Store.modelName
     onClicked: menu.toggle()
     background: Rectangle {
@@ -32,7 +32,7 @@ AbstractButton {
             visible: text !== ""
             text: Store.modelHint
             color: Theme.dim
-            font.pixelSize: 13
+            font.pixelSize: Theme.small
         }
         Icon {
             anchors.verticalCenter: parent.verticalCenter
@@ -45,7 +45,7 @@ AbstractButton {
 
     Drop {
         id: menu
-        width: 300
+        wide: 300
         mark.within: list
         contentItem: Column {
             ListView {

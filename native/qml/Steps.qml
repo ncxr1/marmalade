@@ -20,6 +20,7 @@ Column {
 
     TextButton {
         visible: !steps.live && !steps.inside
+        widest: steps.width
         text: steps.items.some(s => s.parts?.length) && !steps.questions.length ? "Research stopped"
             : steps.questions.length ? `Researched ${steps.counted(steps.questions.length, "question")}${steps.pages ? `, read ${steps.counted(steps.pages, "page")}` : ""}`
             : steps.items.length === 1 ? steps.items[0].label : `Looked at ${steps.items.length} things`
@@ -60,7 +61,7 @@ Column {
                         MouseArea {
                             id: tap
                             anchors.fill: parent
-                            hoverEnabled: true
+                            hoverEnabled: !Theme.phone
                             enabled: !step.running || Boolean(step.own?.length)
                             cursorShape: Qt.PointingHandCursor
                             onClicked: step.unfolded = !step.unfolded
@@ -73,7 +74,7 @@ Column {
                         width: Math.min(implicitWidth, steps.width - 30)
                         color: Theme.dim
                         opacity: 0.7
-                        font.pixelSize: 13
+                        font.pixelSize: Theme.small
                         elide: Text.ElideRight
                     }
                 }
@@ -106,7 +107,7 @@ Column {
                         text: step.modelData.result ?? ""
                         textFormat: TextEdit.PlainText
                         color: Theme.text
-                        font.pixelSize: 13
+                        font.pixelSize: Theme.small
                         wrapMode: TextEdit.Wrap
                         readOnly: true
                         selectByMouse: true

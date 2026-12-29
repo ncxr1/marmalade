@@ -22,6 +22,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        said = b'{"choices": [{"delta": {"content": "Hi"}}]}'
+        self.wfile.write(b"data: " + said + b"\\n\\ndata: [DONE]\\n\\n")
     def log_message(self, *args):
         pass
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))

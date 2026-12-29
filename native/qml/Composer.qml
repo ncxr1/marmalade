@@ -36,14 +36,14 @@ Column {
         property string about
         property bool bare: false
         readonly property real full: name.implicitWidth + 44
-        implicitHeight: 34
+        implicitHeight: Theme.tap
         leftPadding: 10
         rightPadding: bare ? 10 : 12
         Accessible.name: text
-        hoverEnabled: true
+        hoverEnabled: !Theme.phone
         readonly property color ink: on ? Theme.brand : hovered ? Theme.text : Theme.dim
         background: Rectangle {
-            radius: 17
+            radius: height / 2
             color: toggle.on ? Theme.brandSoft : toggle.hovered ? Theme.soft : "transparent"
             border.color: Theme.series[0]
             border.width: toggle.visualFocus ? 2 : 0
@@ -53,7 +53,7 @@ Column {
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
                 name: toggle.glyph
-                size: 16
+                size: Theme.phone ? 20 : 16
                 color: toggle.ink
             }
             Text {
@@ -80,7 +80,7 @@ Column {
     }
     Rectangle {
         width: parent.width
-        height: box.height + 62
+        height: box.height + Theme.tap + 28
         radius: 26
         color: Theme.raised
         border.color: Theme.strong
@@ -98,7 +98,7 @@ Column {
             ScrollBar.vertical: Bar {}
             TextArea.flickable: TextArea {
                 id: field
-                focus: true
+                focus: !Theme.phone // where it brings up the keyboard
                 color: Theme.text
                 font.pixelSize: 16
                 textFormat: TextEdit.PlainText
@@ -110,7 +110,7 @@ Column {
                 padding: 2
                 background: null
                 Keys.onReturnPressed: event => {
-                    if (event.modifiers & Qt.ShiftModifier)
+                    if (Theme.phone || event.modifiers & Qt.ShiftModifier)
                         event.accepted = false;
                     else
                         composer.send();
@@ -157,15 +157,15 @@ Column {
         AbstractButton {
             id: go
             anchors { right: parent.right; bottom: parent.bottom; margins: 10 }
-            width: 34
-            height: 34
+            width: Theme.tap
+            height: Theme.tap
             enabled: composer.busy || field.text.trim() !== ""
             opacity: enabled ? 1 : 0.25
-            hoverEnabled: true
+            hoverEnabled: !Theme.phone
             text: composer.busy ? "Stop" : "Send"
             onClicked: composer.busy ? Client.stop(composer.chatId) : composer.send()
             background: Rectangle {
-                radius: 17
+                radius: height / 2
                 color: Theme.action
             }
             contentItem: Item {

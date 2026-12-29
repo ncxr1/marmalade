@@ -11,7 +11,7 @@ ToolTip {
     contentItem: Text {
         text: tip.text
         color: Theme.text
-        font.pixelSize: 12
+        font.pixelSize: Theme.tiny
         wrapMode: Text.Wrap
     }
     background: Rectangle {

@@ -26,7 +26,7 @@ Column {
             Text {
                 text: group.modelData.name
                 color: Theme.dim
-                font.pixelSize: 13
+                font.pixelSize: Theme.small
                 bottomPadding: 6
             }
             Repeater {
@@ -35,8 +35,8 @@ Column {
                     id: line
                     required property var modelData
                     width: page.width
-                    height: 54
-                    hoverEnabled: true
+                    height: Theme.phone ? 62 : 54
+                    hoverEnabled: !Theme.phone
                     onClicked: sheet.show(modelData)
                     background: Rectangle {
                         color: line.hovered ? Theme.soft : "transparent"
@@ -52,7 +52,7 @@ Column {
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
                             x: 8
-                            width: parent.width - 220
+                            width: parent.width - amount.width - 32
                             spacing: 1
                             Text {
                                 width: parent.width
@@ -66,11 +66,12 @@ Column {
                                 text: line.modelData.institution
                                 textFormat: Text.PlainText
                                 color: Theme.dim
-                                font.pixelSize: 12
+                                font.pixelSize: Theme.tiny
                                 elide: Text.ElideRight
                             }
                         }
                         Text {
+                            id: amount
                             anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 8 }
                             text: Store.amount(line.modelData.balance, line.modelData.currency)
                             color: Store.hidden ? Theme.text : Store.tone(line.modelData.balance)

@@ -9,7 +9,7 @@ TextField {
     property bool secret: false
     signal saved(string text) // when the user is done with it, not on every key
 
-    implicitHeight: 36
+    implicitHeight: Theme.phone ? 44 : 36
     implicitWidth: 220
     leftPadding: 12
     rightPadding: 12

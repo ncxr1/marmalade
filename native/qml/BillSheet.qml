@@ -89,6 +89,7 @@ Sheet {
             id: amount
             width: parent.width
             placeholderText: sheet.typed ? "0.00" : "From your payments"
+            inputMethodHints: Qt.ImhFormattedNumbersOnly
             onAccepted: sheet.save()
         }
     }

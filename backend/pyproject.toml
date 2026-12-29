@@ -44,3 +44,4 @@ strict = ["marmalade"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-n 4"
+markers = ["python_only: about the insides of the Python engine"]

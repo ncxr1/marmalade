@@ -125,6 +125,7 @@ def test_search_looks_in_titles_and_messages(client: TestClient, script: Script)
     assert sorted(found("hello")) == sorted([one, two])
 
 
+@pytest.mark.python_only
 def test_engine_error_is_reported_and_the_question_is_kept(
     client: TestClient, broken_engine: None
 ) -> None:
@@ -186,6 +187,7 @@ def test_parse_chunk_reads_content_and_reasoning() -> None:
     assert parse_chunk('{"choices":[]}') is None
 
 
+@pytest.mark.python_only
 def test_data_survives_reconnecting(client: TestClient, script: Script) -> None:
     script([HELLO])
     send(client, new_conversation(client), "Remember me")
@@ -231,6 +233,7 @@ def test_without_an_engine_the_answer_says_what_is_missing(client: TestClient) -
     ]
 
 
+@pytest.mark.python_only
 @pytest.mark.parametrize(
     "headers",
     [

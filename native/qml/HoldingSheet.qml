@@ -260,7 +260,7 @@ Sheet {
         width: parent.width
         text: sheet.details ? `From ${sheet.details.source}, ${Store.ago(sheet.details.fetched_at)}. Past prices count dividends as reinvested.` : ""
         color: Theme.dim
-        font.pixelSize: 13
+        font.pixelSize: Theme.small
         wrapMode: Text.Wrap
     }
     Banner {

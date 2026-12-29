@@ -110,6 +110,7 @@ def replies(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
     monkeypatch.setattr(chat, "stream_chat", stream)
 
 
+@pytest.mark.python_only
 def test_one_that_fails_does_not_take_the_others_along(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -138,6 +139,7 @@ def test_one_that_fails_does_not_take_the_others_along(
     assert dict(events)["error"]["message"] == "It fell over."
 
 
+@pytest.mark.python_only
 def test_stopping_keeps_what_was_found(monkeypatch: pytest.MonkeyPatch) -> None:
     def answer(request: Request) -> list[Delta]:
         if "Your question:" not in str(request.messages[1]["content"]):

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+import os
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
@@ -12,6 +13,15 @@ from marmalade import chat, engine, hardware, library, settings, websearch
 from marmalade.main import app
 from marmalade.money import backup, calendar, hours, market
 from marmalade.wire import Delta, EngineError, Request
+from tests import native
+
+NATIVE = os.environ.get("MARMALADE_NATIVE")  # the C++ engine's test server, to check that instead
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if NATIVE and item.get_closest_marker("python_only"):
+            item.add_marker(pytest.mark.skip(reason="About the insides of the Python engine"))
 
 
 class Offline:
@@ -25,6 +35,7 @@ class Offline:
 
 
 Script = Callable[[list[list[Delta]]], list[Request]]
+SCRIPT = pytest.StashKey[Script]()
 
 
 @pytest.fixture(autouse=True)
@@ -64,16 +75,39 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=bool(NATIVE))
+def outside(
+    data_dir: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Any]:
+    """The C++ engine, standing in for the Python one."""
+    assert NATIVE
+    with native.service() as (url, use):
+        monkeypatch.setenv("MARMALADE_ENGINE_URL", url)
+        request.config.stash[SCRIPT] = use
+        with native.engine(NATIVE) as running:
+            native.stand_in(running, request.module, monkeypatch)
+            yield running
+
+
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def client(data_dir: Path, request: pytest.FixtureRequest) -> Iterator[Any]:
+    if NATIVE:
+        yield request.getfixturevalue("outside")
+        return
     with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
 @pytest.fixture
-def script(monkeypatch: pytest.MonkeyPatch) -> Script:
+def script(
+    data_dir: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Script]:
     """Replace the engine with one that gives these answers in order. Returns what it was sent."""
     settings.change({"engine_source": "external"})
+    if NATIVE:
+        request.getfixturevalue("outside")
+        yield request.config.stash[SCRIPT]
+        return
     seen: list[Request] = []
 
     def use(answers: list[list[Delta]]) -> list[Request]:
@@ -87,11 +121,11 @@ def script(monkeypatch: pytest.MonkeyPatch) -> Script:
         monkeypatch.setattr(chat, "stream_chat", stream)
         return seen
 
-    return use
+    yield use
 
 
 @pytest.fixture
-def broken_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+def broken_engine(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings.change({"engine_source": "external"})
 
     async def stream(request: Request) -> AsyncIterator[Delta]:

@@ -9,7 +9,7 @@ Marmalade handles bank balances, transactions and investments. These are the rul
 3. **No telemetry.** Marmalade doesn't send usage data, crash reports or analytics anywhere.
 4. **Nothing leaves your machine unless you turn it on.** The app only makes network requests that you set up or trigger yourself. These are listed below.
 5. **The model only sees what a question needs.** It reaches your data through tools, starting with read-only SQL, and every answer shows the query it ran. It can't change your data, and accounts you hide are hidden from it too.
-6. **No secret network surface.** The backend listens on `127.0.0.1` only.
+6. **No secret network surface.** Marmalade is one program and listens on nothing. A local model's engine listens on `127.0.0.1` only.
 
 ## The network requests Marmalade can make
 

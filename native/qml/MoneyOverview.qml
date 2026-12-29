@@ -25,7 +25,7 @@ Column {
         value: Store.amount(page.totals.net_worth, page.currency)
         figures: [
             { name: "Cash", value: Store.amount(page.totals.cash, page.currency) },
-            { name: "Investments", value: Store.amount(page.totals.invested, page.currency) },
+            ...(Theme.phone && !page.totals.invested ? [] : [{ name: "Investments", value: Store.amount(page.totals.invested, page.currency) }]),
             { name: "You owe", value: Store.amount(page.totals.owed, page.currency) },
             ...(page.pace.comparable ? [{ name: "Spent this month", value: Store.amount(page.pace.this_month, page.currency),
                 note: Math.abs(difference) < 1 ? "same as last month by now"
@@ -99,8 +99,8 @@ Column {
                     id: line
                     required property var modelData
                     width: page.width
-                    height: 38
-                    hoverEnabled: true
+                    height: Theme.phone ? 58 : 38
+                    hoverEnabled: !Theme.phone
                     onClicked: page.filter({ category: modelData.category, period: page.shown.month })
                     background: Rectangle {
                         radius: 9
@@ -109,31 +109,33 @@ Column {
                     contentItem: Item {
                         Text {
                             x: 8
-                            width: 150
-                            anchors.verticalCenter: parent.verticalCenter
+                            y: Theme.phone ? 10 : (parent.height - height) / 2
+                            width: Theme.phone ? parent.width - 190 : 150
                             text: line.modelData.category
                             color: Theme.text
                             elide: Text.ElideRight
                         }
                         Rectangle {
-                            x: 166
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.max(2, (parent.width - 166 - 190) * Math.max(0, line.modelData.amount) / page.most)
-                            height: 12
+                            x: Theme.phone ? 8 : 166
+                            y: Theme.phone ? 40 : (parent.height - height) / 2
+                            width: Math.max(2, (parent.width - (Theme.phone ? 16 : 166 + 190)) * Math.max(0, line.modelData.amount) / page.most)
+                            height: Theme.phone ? 8 : 12
                             radius: 4
                             color: Theme.series[0]
                         }
                         Text {
-                            anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 60 }
+                            anchors { right: parent.right; rightMargin: 60 }
+                            y: Theme.phone ? 10 : (parent.height - height) / 2
                             text: Store.amount(line.modelData.amount, page.currency)
                             color: Theme.text
                             font.features: ({ "tnum": 1 })
                         }
                         Text {
-                            anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 8 }
+                            anchors { right: parent.right; rightMargin: 8 }
+                            y: Theme.phone ? 12 : (parent.height - height) / 2
                             text: page.shown.spending > 0 && line.modelData.amount > 0 ? Store.percent(line.modelData.amount / page.shown.spending, 0) : ""
                             color: Theme.dim
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                         }
                     }
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -155,6 +157,8 @@ Column {
                 series: [{ name: "Cash", values: page.money.cash.map(p => p.value) }] })
         }
         Text {
+            width: parent.width
+            wrapMode: Text.Wrap
             text: "Worked back from today's balances through your transactions."
             color: Theme.dim
         }

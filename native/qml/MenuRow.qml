@@ -23,9 +23,9 @@ AbstractButton {
     }
 
     width: parent ? parent.width : implicitWidth
-    implicitHeight: Math.max(36, words.implicitHeight + 14)
+    implicitHeight: Math.max(Theme.row, words.implicitHeight + 14)
     implicitWidth: 180
-    hoverEnabled: true
+    hoverEnabled: !Theme.phone
     background: Rectangle {
         radius: 9
         color: row.lit && !row.mark ? Theme.hover : "transparent"
@@ -61,7 +61,7 @@ AbstractButton {
                 visible: text !== ""
                 text: row.note
                 color: Theme.dim
-                font.pixelSize: 12
+                font.pixelSize: Theme.tiny
                 wrapMode: Text.Wrap
             }
         }

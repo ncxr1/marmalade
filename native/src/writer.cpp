@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "writer.h"
 
+#include <QDesktopServices>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
@@ -16,6 +17,9 @@
 #include "format.h"
 #include "markdown.h"
 #include "paper.h"
+#ifdef Q_OS_ANDROID
+#include "phone.h"
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -70,12 +74,28 @@ QString freePath(QString name, const QString &ending)
     name = name.replace(odd, u" "_s).simplified().left(80).trimmed();
     if (name.isEmpty() || name.startsWith(u'.'))
         name.prepend(u"Marmalade"_s);
+#ifdef Q_OS_ANDROID
+    const QDir folder(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u"/made"_s); // from there to Downloads
+#else
     const QDir folder(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+#endif
     folder.mkpath(u"."_s);
     QString path = folder.filePath(name + u'.' + ending);
     for (int n = 2; QFileInfo::exists(path); ++n)
         path = folder.filePath(u"%1 (%2).%3"_s.arg(name).arg(n).arg(ending));
     return path;
+}
+
+/// Where a file ended up that was made at a free path.
+QString placed(const QString &path, [[maybe_unused]] const QString &type)
+{
+#ifdef Q_OS_ANDROID
+    const QString place = Phone::toDownloads(path, type);
+    QFile::remove(path);
+    return place;
+#else
+    return path;
+#endif
 }
 
 } // namespace
@@ -177,7 +197,9 @@ QVariantMap Writer::saveCsv(const QString &name, const QVariantList &rows) const
     QFile file(path);
     const QByteArray bytes = text.toUtf8();
     const bool saved = file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
-    return {{u"path"_s, saved ? path : QString()}, {u"problem"_s, saved ? QString() : u"The file couldn't be saved in %1."_s.arg(path)}};
+    file.close();
+    const QString place = saved ? placed(path, u"text/csv"_s) : QString();
+    return {{u"path"_s, place}, {u"problem"_s, !place.isEmpty() ? QString() : u"The file couldn't be saved in %1."_s.arg(path)}};
 }
 
 void Writer::tidy(QQuickTextDocument *document) const
@@ -198,6 +220,18 @@ QVariantMap Writer::savePdf(const QString &title, const QString &content, const 
         paper.charts << Chart::from(view.toMap());
 
     const QString path = freePath(doc.title.isEmpty() ? title : doc.title, u"pdf"_s);
-    const QString problem = paper.save(path);
-    return {{u"path"_s, problem.isEmpty() ? path : QString()}, {u"name"_s, QFileInfo(path).fileName()}, {u"problem"_s, problem}};
+    QString problem = paper.save(path);
+    const QString place = problem.isEmpty() ? placed(path, u"application/pdf"_s) : QString();
+    if (place.isEmpty() && problem.isEmpty())
+        problem = u"The PDF couldn't be saved in Downloads."_s;
+    return {{u"path"_s, place}, {u"name"_s, QFileInfo(path).fileName()}, {u"problem"_s, problem}};
+}
+
+bool Writer::openPdf(const QString &path) const
+{
+#ifdef Q_OS_ANDROID
+    return Phone::open(path, u"application/pdf"_s);
+#else
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+#endif
 }

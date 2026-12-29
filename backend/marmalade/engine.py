@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Talking to whatever runs the model, through the OpenAI-style API that engines and online
+"""Talking to whatever runs the model, through the OpenAI-compatible API that engines and online
 services share. What differs between them is settled in wire.py."""
 
 import asyncio

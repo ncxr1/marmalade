@@ -86,7 +86,7 @@ Column {
                                     text: fact.modelData.label || " "
                                     textFormat: Text.PlainText
                                     color: Theme.dim
-                                    font.pixelSize: 12
+                                    font.pixelSize: Theme.tiny
                                     elide: Text.ElideRight
                                 }
                                 Text {
@@ -106,7 +106,7 @@ Column {
                                     text: fact.modelData.note
                                     textFormat: Text.PlainText
                                     color: Theme.dim
-                                    font.pixelSize: 12
+                                    font.pixelSize: Theme.tiny
                                     wrapMode: Text.Wrap
                                 }
                             }

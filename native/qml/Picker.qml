@@ -13,16 +13,16 @@ AbstractButton {
     readonly property var at: options.find(o => o[0] === value)
     signal chosen(var value)
 
-    implicitHeight: plain ? 28 : 34
+    implicitHeight: plain ? Theme.phone ? 40 : 28 : Theme.tap
     implicitWidth: Math.min(300, words.implicitWidth + (plain ? 24 : 48))
-    hoverEnabled: true
+    hoverEnabled: !Theme.phone
     text: at ? at[1] : none
     onClicked: {
         menu.active = true;
         menu.item.toggle();
     }
     background: Rectangle {
-        radius: picker.plain ? 7 : 17
+        radius: picker.plain ? 7 : height / 2
         color: picker.hovered || (menu.item?.visible ?? false) ? Theme.soft : "transparent"
         border.color: picker.visualFocus ? Theme.series[0] : Theme.strong
         border.width: picker.plain && !picker.visualFocus ? 0 : 1
@@ -40,7 +40,7 @@ AbstractButton {
         }
         Icon {
             anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: picker.plain ? 2 : 11 }
-            visible: !picker.plain || picker.hovered || (menu.item?.visible ?? false)
+            visible: !picker.plain || Theme.phone || picker.hovered || (menu.item?.visible ?? false)
             name: "down"
             size: 14
             color: Theme.dim
@@ -56,11 +56,11 @@ AbstractButton {
             parent: picker
             atRight: width > picker.width
             mark.within: list
-            width: Math.max(picker.width, 210)
+            wide: Math.max(picker.width, 210)
             onVisibleChanged: if (visible) Qt.callLater(list.positionViewAtIndex, picker.options.indexOf(picker.at), ListView.Contain)
             contentItem: ListView {
                 id: list
-                implicitHeight: Math.min(contentHeight, 300)
+                implicitHeight: Math.min(contentHeight, Theme.phone ? 420 : 300)
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: popup.visible ? picker.options : []

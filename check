@@ -34,8 +34,9 @@ if [ "$quick" -eq 0 ]; then
   step "app setup"     native   cmake -S . -B build -G Ninja --log-level=WARNING
   step "pyright"       backend  uv run pyright
   step "for Windows"   backend  uv run pyright --pythonplatform Windows marmalade
-  step "pytest"        backend  uv run pytest -q
   step "app build"     native   cmake --build build
+  step "tests"         backend  env MARMALADE_NATIVE="$PWD/native/build/engine_server" uv run pytest -q
+  step "python tests"  backend  uv run pytest -q
   step "app tests"     native   ctest --test-dir build --output-on-failure -j 2
 fi
 

@@ -38,7 +38,7 @@ Column {
                 Text {
                     text: one.modelData.name
                     color: Theme.dim
-                    font.pixelSize: 13
+                    font.pixelSize: Theme.small
                 }
                 Row {
                     spacing: 7
@@ -54,7 +54,7 @@ Column {
                         visible: text !== ""
                         text: one.modelData.note ?? ""
                         color: one.modelData.color ?? Theme.dim
-                        font.pixelSize: 13
+                        font.pixelSize: Theme.small
                     }
                 }
             }

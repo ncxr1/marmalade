@@ -6,12 +6,12 @@ AbstractButton {
     id: button
 
     property string glyph
-    property real size: 18
+    property real size: Theme.phone ? 22 : 18
     property color color: hovered ? Theme.text : Theme.dim
 
-    implicitWidth: 32
-    implicitHeight: 32
-    hoverEnabled: true
+    implicitWidth: Theme.phone ? 44 : 32
+    implicitHeight: Theme.phone ? 44 : 32
+    hoverEnabled: !Theme.phone
     opacity: enabled ? 1 : 0.4
     Accessible.name: text
     background: Rectangle {

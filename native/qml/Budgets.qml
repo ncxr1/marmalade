@@ -42,6 +42,15 @@ Column {
         color: Theme.dim
         wrapMode: Text.Wrap
     }
+    SettingRow {
+        visible: Client.canAlert && page.total > 0
+        title: "Tell me when I go over"
+        text: "A notification, even when Marmalade is closed."
+        OnOff {
+            on: Client.alerts
+            onChanged: on => Client.alerts = on
+        }
+    }
     Text {
         visible: text !== ""
         text: page.problem
@@ -57,12 +66,14 @@ Column {
                 readonly property bool over: modelData.limit > 0 && modelData.spent > modelData.limit
                 readonly property real share: modelData.limit ? modelData.spent / modelData.limit : 0
                 width: page.width
-                height: 62
+                height: Theme.phone ? 88 : 62
                 Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 230
+                    y: Theme.phone ? 12 : (parent.height - height) / 2
+                    width: Theme.phone ? parent.width - 130 : 230
                     spacing: 2
                     Text {
+                        width: parent.width
+                        elide: Text.ElideRight
                         text: line.modelData.name
                         color: Theme.text
                     }
@@ -71,14 +82,14 @@ Column {
                             : line.over ? `${Store.amount(line.modelData.spent - line.modelData.limit, page.currency)} over`
                             : `${Store.amount(line.modelData.limit - line.modelData.spent, page.currency)} left`
                         color: line.over ? Theme.bad : Theme.dim
-                        font.pixelSize: 13
+                        font.pixelSize: Theme.small
                     }
                 }
                 Rectangle {
                     visible: line.modelData.limit > 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 240
-                    width: parent.width - 240 - 270
+                    x: Theme.phone ? 0 : 240
+                    y: Theme.phone ? 70 : (parent.height - height) / 2
+                    width: parent.width - (Theme.phone ? 0 : 240 + 270)
                     height: 8
                     radius: 4
                     color: Theme.soft
@@ -90,16 +101,19 @@ Column {
                     }
                 }
                 Text {
+                    visible: !Theme.phone
                     anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 130 }
                     text: Store.amount(line.modelData.spent, page.currency) + (line.modelData.limit ? " of" : "")
                     color: Theme.text
                     font.features: ({ "tnum": 1 })
                 }
                 Field {
-                    anchors { verticalCenter: parent.verticalCenter; right: parent.right }
+                    anchors.right: parent.right
+                    y: Theme.phone ? 12 : (parent.height - height) / 2
                     width: 116
                     value: line.modelData.limit ? String(line.modelData.limit) : ""
                     placeholderText: "No limit"
+                    inputMethodHints: Qt.ImhFormattedNumbersOnly
                     onSaved: text => {
                         const monthly = Number(text.replace(/[^\d.]/g, "")) || null;
                         if (monthly !== (line.modelData.limit || null))

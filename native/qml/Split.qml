@@ -20,7 +20,7 @@ Column {
     Text {
         text: split.title
         color: Theme.dim
-        font.pixelSize: 13
+        font.pixelSize: Theme.small
     }
     Row {
         id: bar
@@ -62,7 +62,7 @@ Column {
                     id: line
                     width: parent.width
                     height: 34
-                    hoverEnabled: true
+                    hoverEnabled: !Theme.phone
                     onClicked: split.open = part.unfolded ? "" : part.modelData.name
                     background: Rectangle {
                         radius: 8
@@ -124,21 +124,21 @@ Column {
                             text: held.modelData.label + (held.modelData.name ? `  ${held.modelData.name}` : "")
                             textFormat: Text.PlainText
                             color: Theme.dim
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                             elide: Text.ElideRight
                         }
                         Text {
                             anchors { right: parent.right; rightMargin: 66; verticalCenter: parent.verticalCenter }
                             text: Store.amount(held.modelData.value, split.currency)
                             color: Theme.dim
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                             font.features: ({ "tnum": 1 })
                         }
                         Text {
                             anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
                             text: Store.percent(part.modelData.value ? part.modelData.weight * held.modelData.value / part.modelData.value : 0)
                             color: Theme.dim
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                             font.features: ({ "tnum": 1 })
                         }
                     }

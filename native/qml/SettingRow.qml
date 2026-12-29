@@ -9,6 +9,7 @@ Column {
     property string problem
     property string setting // whose notes to show under it
     property bool stacked: false
+    readonly property bool under: stacked || Theme.phone && holder.childrenRect.width > row.width * 0.42 // the control goes below the words
     default property alias control: holder.data
     readonly property var notes: setting && Store.all ? Store.all.notes.filter(n => n.setting === setting) : []
     signal link(string to)
@@ -18,11 +19,11 @@ Column {
 
     Item {
         width: row.width
-        height: Math.max(words.height, row.stacked ? 0 : holder.childrenRect.height)
+        height: Math.max(words.height, row.under ? 0 : holder.childrenRect.height)
         Column {
             id: words
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - (row.stacked ? 0 : holder.childrenRect.width + 24)
+            width: parent.width - (row.under ? 0 : holder.childrenRect.width + 24)
             spacing: 3
             Text {
                 width: parent.width
@@ -37,7 +38,7 @@ Column {
                 textFormat: Text.StyledText
                 color: Theme.dim
                 linkColor: Theme.brand
-                font.pixelSize: 13
+                font.pixelSize: Theme.small
                 wrapMode: Text.Wrap
                 onLinkActivated: to => to.startsWith("https://") ? Qt.openUrlExternally(to) : row.link(to)
                 HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
@@ -51,7 +52,7 @@ Column {
                     textFormat: Text.StyledText
                     color: modelData.kind === "warning" ? Theme.warn : Theme.dim
                     linkColor: Theme.text
-                    font.pixelSize: 13
+                    font.pixelSize: Theme.small
                     wrapMode: Text.Wrap
                     onLinkActivated: Store.set(modelData.fix)
                     HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
@@ -62,22 +63,22 @@ Column {
                 visible: text !== ""
                 text: row.problem
                 color: Theme.bad
-                font.pixelSize: 13
+                font.pixelSize: Theme.small
                 wrapMode: Text.Wrap
             }
         }
         Item {
             id: holder
-            parent: row.stacked ? below : words.parent
-            x: row.stacked ? 0 : parent.width - childrenRect.width
-            y: row.stacked ? 10 : (parent.height - childrenRect.height) / 2
-            width: row.stacked ? parent.width : childrenRect.width
+            parent: row.under ? below : words.parent
+            x: row.under ? 0 : parent.width - childrenRect.width
+            y: row.under ? 10 : (parent.height - childrenRect.height) / 2
+            width: row.under ? parent.width : childrenRect.width
             height: childrenRect.height
         }
     }
     Item {
         id: below
-        visible: row.stacked
+        visible: row.under
         width: row.width
         height: visible ? holder.childrenRect.height + 10 : 0
     }

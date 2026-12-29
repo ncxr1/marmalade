@@ -11,7 +11,7 @@ Column {
     Text {
         text: labeled.name
         color: Theme.dim
-        font.pixelSize: 13
+        font.pixelSize: Theme.small
     }
     Column {
         id: holder

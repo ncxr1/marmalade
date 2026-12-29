@@ -9,13 +9,14 @@ Popup {
     readonly property var settings: Store.settings
     readonly property var sections: [["general", "General", "settings"], ["chat", "Chat", "chat"], ["model", "Model", "model"],
         ["hardware", "Hardware", "hardware"], ["sources", "Web and markets", "globe"], ["finance", "Finance", "portfolio"],
-        ["data", "Your data", "data"]]
+        ["data", "Your data", "data"]].filter(s => !Theme.phone || s[0] !== "hardware").map(s => Theme.phone && s[0] === "sources" ? ["sources", "Web", "globe"] : s)
+    readonly property bool menu: Theme.phone && Store.section === "menu"
     readonly property var lengths: [4096, 8192, 16384, 32768, 65536, 131072]
 
     parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(940, parent ? parent.width - 40 : 940)
-    height: Math.min(680, parent ? parent.height - 40 : 680)
+    anchors.centerIn: Theme.phone ? null : parent
+    width: !parent ? 940 : Theme.phone ? parent.width : Math.min(940, parent.width - 40)
+    height: !parent ? 680 : Theme.phone ? parent.height : Math.min(680, parent.height - 40)
     padding: 0
     modal: true
     focus: true
@@ -24,17 +25,47 @@ Popup {
     onOpened: Store.refreshSettings()
     Overlay.modal: Rectangle { color: "#73000000" }
     background: Rectangle {
-        radius: 18
+        radius: Theme.phone ? 0 : 18
         color: Theme.bg
         border.color: Theme.line
+        border.width: Theme.phone ? 0 : 1
     }
 
     function choices(values, words) { return values.map(v => [v, words(v)]); }
     function site(url) { return url.replace(/^https?:\/\//, "").replace(/\/v1$/, ""); }
 
     contentItem: Item {
+        Keys.onBackPressed: event => {
+            if (dialog.menu)
+                dialog.close();
+            else
+                Store.section = "menu";
+        }
+        TopBar {
+            id: top
+            visible: Theme.phone
+            back: true
+            title: dialog.menu ? "Settings" : heading.text
+            onGoBack: dialog.menu ? dialog.close() : Store.section = "menu"
+        }
+        Column {
+            visible: dialog.menu
+            y: top.height
+            x: 8
+            width: parent.width - 16
+            Repeater {
+                model: dialog.sections
+                SideRow {
+                    required property var modelData
+                    text: modelData[1]
+                    glyph: modelData[2]
+                    onClicked: Store.section = modelData[0]
+                }
+            }
+        }
         Rectangle {
             id: nav
+            visible: !Theme.phone
             x: 1
             y: 1
             width: 210
@@ -76,6 +107,7 @@ Popup {
         }
         Text {
             id: heading
+            visible: !Theme.phone
             x: nav.width + 28
             y: 24
             text: dialog.sections.find(s => s[0] === Store.section)?.[1] ?? ""
@@ -85,14 +117,16 @@ Popup {
         }
         Flickable {
             id: body
-            anchors { fill: parent; leftMargin: nav.width + 28; topMargin: 64; bottomMargin: 12; rightMargin: 4 }
+            visible: !dialog.menu
+            anchors { fill: parent; leftMargin: Theme.phone ? Theme.margin : nav.width + 28; topMargin: 64; bottomMargin: Theme.phone ? 0 : 12; rightMargin: Theme.phone ? 0 : 4 }
             contentHeight: page.height + 12
+            Reveal { area: body }
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: Bar {}
             Column {
                 id: page
-                width: body.width - 24
+                width: body.width - (Theme.phone ? Theme.margin : 24)
                 Repeater {
                     model: [["general", general], ["chat", chatPart], ["model", modelPart], ["hardware", hardware], ["sources", sources],
                         ["finance", finance], ["data", dataPart]]
@@ -124,7 +158,7 @@ Popup {
             }
             SettingRow {
                 title: "Hide amounts"
-                text: "Shows dots instead of money on the Money and Portfolio pages."
+                text: Theme.phone ? "Shows dots instead of money." : "Shows dots instead of money on the Money and Portfolio pages."
                 OnOff {
                     on: dialog.settings.hide_amounts
                     onChanged: hide_amounts => Store.set({ hide_amounts })
@@ -202,6 +236,7 @@ Popup {
                 });
             }
             SettingRow {
+                visible: !Theme.phone
                 title: "Where the model runs"
                 setting: "engine_source"
                 text: part.managed ? "On this computer. Marmalade starts and stops it for you."
@@ -219,12 +254,14 @@ Popup {
                 title: "Address"
                 setting: "engine_url"
                 stacked: true
-                text: "Any service or engine with an OpenAI-style address works." + (dialog.all.engine_places.length
+                text: "Any service or engine with an OpenAI-compatible address works." + (dialog.all.engine_places.length
                     ? " Switch to " + dialog.all.engine_places.map(url => `<a href="${url.replace(/^https:/, "at:")}">${dialog.site(url)}</a>`).join(", ") + "." : "")
                 onLink: to => Store.set({ engine_url: to.replace(/^at:/, "https:") })
                 Field {
                     width: address.width
-                    value: dialog.settings.engine_url
+                    value: Theme.phone && !dialog.settings.engine_model && dialog.settings.engine_url === "http://127.0.0.1:8081/v1" ? "" : dialog.settings.engine_url
+                    placeholderText: "https://"
+                    inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                     onSaved: engine_url => Store.set({ engine_url })
                 }
             }
@@ -253,6 +290,7 @@ Popup {
                     Field {
                         visible: part.running && !part.offers.length
                         value: dialog.settings.engine_model ?? ""
+                        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                         onSaved: name => Store.set({ engine_model: name.trim() || null })
                     }
                 }
@@ -459,6 +497,7 @@ Popup {
                 }
             }
             SettingRow {
+                visible: !Theme.phone
                 title: "Live market data"
                 setting: "market_data"
                 text: "Prices and company figures from Yahoo Finance. TradingView and CoinGecko fill in when it has no answer, and Forex Factory has the week's economic events. They are sent only ticker symbols, never your amounts."
@@ -513,6 +552,7 @@ Popup {
                 }
             }
             SettingRow {
+                visible: !Theme.phone
                 title: "Run calculations as code"
                 setting: "code_tool"
                 text: "Lets the assistant write small programs for things like loan schedules. They run sealed off, without files or internet."
@@ -533,7 +573,7 @@ Popup {
             Confirm {
                 id: leaving
                 title: bank.real ? "Disconnect your bank?" : "Remove the sample data?"
-                text: bank.real ? "This deletes the accounts and transactions it brought from this computer. To connect again you need a new SimpleFIN token."
+                text: bank.real ? `This deletes the accounts and transactions it brought from this ${Theme.phone ? "phone" : "computer"}. To connect again you need a new SimpleFIN token.`
                     : "The sample accounts, transactions and budgets go away."
                 action: bank.real ? "Disconnect" : "Remove"
                 onConfirmed: Client.call("DELETE", "/api/money/connection", null, () => Store.reloadMoney())
@@ -546,11 +586,12 @@ Popup {
             readonly property var can: dialog.all.abilities
             SettingRow {
                 title: "Where it is"
-                text: `Chats, accounts and settings are in ${Store.safe(dialog.all.data_dir)} on this computer.`
+                text: Theme.phone ? "Chats, accounts and settings stay on this phone. They aren't in its backups, so they go away with the app." : `Chats, accounts and settings are in ${Store.safe(dialog.all.data_dir)} on this computer.`
             }
             SettingRow {
                 title: "Encryption"
-                text: dialog.all.key_place === "keyring"
+                text: dialog.all.key_place === "phone" ? "Your chats and accounts are encrypted. The key is in this phone's own key store, so there is no password to type."
+                    : dialog.all.key_place === "keyring"
                     ? "Your chats and accounts are encrypted. The key is in your system's keyring, so there is no password to type."
                     : "Your chats and accounts are encrypted, but the key is in a file next to them because Marmalade was told not to use the system's keyring."
             }

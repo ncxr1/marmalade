@@ -191,6 +191,7 @@ def test_questions_wait_their_turn_when_a_service_only_takes_a_few(
     assert service.turned_down <= 12  # it learns how many go at once
 
 
+@pytest.mark.python_only
 def test_an_online_service_is_not_asked_every_few_seconds(
     client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:

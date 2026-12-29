@@ -42,7 +42,7 @@ Column {
                 Text {
                     text: parent.parent.tip.label ?? ""
                     color: Theme.dim
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.tiny
                 }
                 Repeater {
                     model: parent.parent.tip.rows ?? []
@@ -61,12 +61,12 @@ Column {
                             visible: text !== ""
                             text: one.modelData.name
                             color: Theme.dim
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                         }
                         Text {
                             text: one.modelData.value
                             color: Theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.small
                             font.bold: true
                         }
                     }

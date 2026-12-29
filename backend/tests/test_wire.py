@@ -397,5 +397,5 @@ def test_answers_in_parts_or_all_at_once_are_read() -> None:
     assert parse_chunk(json.dumps(whole)) == Delta(content="Yes")
     given = {"function": {"name": "x", "arguments": {"a": 1}}}
     found = parse_chunk(json.dumps({"choices": [{"delta": {"tool_calls": [given]}}]}))
-    assert found and found.tools == [ToolPart(-1, "", "x", '{"a": 1}')]
+    assert found and json.loads(found.tools[0].arguments) == {"a": 1}
     assert parse_chunk("not json") is None

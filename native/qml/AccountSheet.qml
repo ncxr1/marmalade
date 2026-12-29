@@ -80,7 +80,7 @@ Sheet {
             Text {
                 text: line.note
                 color: Theme.dim
-                font.pixelSize: 12
+                font.pixelSize: Theme.tiny
             }
         }
         OnOff {
@@ -114,6 +114,7 @@ Sheet {
             id: balance
             width: parent.width
             placeholderText: "0.00"
+            inputMethodHints: Qt.ImhFormattedNumbersOnly
             onAccepted: sheet.save()
         }
     }
@@ -121,7 +122,7 @@ Sheet {
         visible: !sheet.account
         text: "You keep this balance up to date yourself."
         color: Theme.dim
-        font.pixelSize: 13
+        font.pixelSize: Theme.small
     }
     Line {
         visible: !sheet.byHand
