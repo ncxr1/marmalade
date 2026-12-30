@@ -59,6 +59,7 @@ Column {
                         title: slot.view.title
                         head: slot.view.columns.map(c => { const name = Writer.cell(c.replace(/_/g, " "), "text"); return name.charAt(0).toUpperCase() + name.slice(1); })
                         rows: slot.view.rows.map(r => r.map((v, c) => Writer.cell(v, units[c]).replace(/&/g, "&amp;").replace(/</g, "&lt;")))
+                        values: slot.view.rows
                         numeric: units.map(unit => unit !== "text")
                         // Where a column has both gains and losses in it.
                         tint: (r, c) => !mixed[c] || !Number(slot.view.rows[r][c]) ? null : slot.view.rows[r][c] > 0 ? Theme.good : Theme.bad

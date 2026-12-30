@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Opens the real window with a pretend engine.
+#include <QFile>
 #include <QQmlApplicationEngine>
 #include <QQmlExpression>
 #include <QQmlExtensionPlugin>
@@ -163,6 +164,69 @@ private slots:
         run(u"Store.go('c9')"_s);
         QCOMPARE(run(u"Writer.read(Store.thread.messages[0].content, false, Theme.colors).sections.length"_s).toInt(), 4);
         QTest::qWait(200);
+        run(u"by(1)"_s, u"DataTable"_s);
+        QCOMPARE(text(u"order.join()"_s, u"DataTable"_s), u"0"_s);
+        run(u"Store.go('')"_s);
+    }
+
+    void aTableIsSortedAndSearched()
+    {
+        run(u"Store.put('c9', { loaded: true, messages: [{ id: 5, role: 'assistant', content: 'Here.', reasoning: '', created_at: '', figures: null, "
+             "steps: [{ id: 'a', name: 'query', label: 'x', ok: true, result: '', view: { type: 'table', title: 'Shops', columns: ['shop', 'spent'], "
+             "units: ['text', 'money'], rows: [['Ash', 5], ['Birch', 30], ['Cedar', -20], ['Elm', null], ['Fir', 7], ['Gum', 1], ['Hazel', 2], ['Ivy', 3], ['Yew', 90]] } }] }] })"_s);
+        run(u"Store.go('c9')"_s);
+        QTRY_VERIFY(part(u"DataTable"_s));
+        const auto kind = u"DataTable"_s;
+        const auto shown = [&] { return text(u"order.map(r => rows[r][0]).join('')[0] + rows[order[order.length - 1]][0]"_s, kind); };
+        QCOMPARE(shown(), u"AYew"_s);
+        auto *window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+        QTest::qWait(300);
+        const auto shot = [&](const QString &name) {
+            if (const QString shots = qEnvironmentVariable("MARMALADE_SHOTS"); !shots.isEmpty()) {
+                QTest::qWait(300);
+                window->grabWindow().save(shots + u'/' + name + u".png"_s);
+            }
+        };
+        shot(u"table"_s);
+        // A click on the heading of the second column.
+        auto *table = qobject_cast<QQuickItem *>(part(kind));
+        std::function<QQuickItem *(QQuickItem *)> heading = [&](QQuickItem *item) -> QQuickItem * {
+            if (item->isVisible() && item->property("text").toString().startsWith(u"Spent"))
+                return item;
+            for (QQuickItem *child : item->childItems()) {
+                if (QQuickItem *found = heading(child))
+                    return found;
+            }
+            return nullptr;
+        };
+        const auto click = [&] {
+            QQuickItem *at = heading(table);
+            QVERIFY(at);
+            QTest::mouseClick(window, Qt::LeftButton, {}, at->mapToScene(QPointF(at->width() / 2, at->height() / 2)).toPoint());
+        };
+        click();
+        QCOMPARE(shown(), u"YElm"_s);
+        QCOMPARE(heading(table)->property("text").toString(), u"Spent ↓"_s);
+        click();
+        QCOMPARE(shown(), u"CElm"_s);
+        run(u"find(true); wanted = 'r'"_s, kind);
+        QCOMPARE(text(u"order.map(r => rows[r][0]).join()"_s, kind), u"Cedar,Fir,Birch"_s);
+        shot(u"table-search"_s);
+        QTemporaryDir home;
+        const QByteArray before = qgetenv("HOME"), config = qgetenv("XDG_CONFIG_HOME");
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
+        run(u"save()"_s, kind);
+        qputenv("HOME", before);
+        config.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", config);
+        QFile file(text(u"saved"_s, kind));
+        QVERIFY(file.fileName().startsWith(home.path()) && file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("Shop,Spent\r\nCedar,-20\r\nFir,7\r\nBirch,30\r\n"));
+        run(u"wanted = 'zzz'"_s, kind);
+        QCOMPARE(run(u"order.length"_s, kind).toInt(), 0);
+        run(u"find(false)"_s, kind);
+        click();
+        QCOMPARE(shown(), u"AYew"_s);
         run(u"Store.go('')"_s);
     }
 

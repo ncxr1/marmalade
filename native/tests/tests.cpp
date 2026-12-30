@@ -120,6 +120,41 @@ private slots:
         QCOMPARE(format::fact(u"2027-01-28"_s, u"date"_s, u"USD"_s), u"Jan 28, 2027"_s);
     }
 
+    void aTableInOrder()
+    {
+        const auto rows = [](const QList<QStringList> &given) {
+            QVariantList out;
+            for (const QStringList &row : given)
+                out << QVariant(QVariantList(row.begin(), row.end()));
+            return out;
+        };
+        const auto order = [](const QVariantList &found) {
+            QList<int> out;
+            for (const QVariant &one : found)
+                out << one.toInt();
+            return out;
+        };
+        Writer writer;
+        const QVariantList table = rows({{u"Birch &amp; Co"_s, u"$1,200.00"_s, u"Mar 2026"_s, u"9.5%"_s},
+                                         {u"elm 10"_s, u"-$5.00"_s, u"Dec 2025"_s, u"—"_s},
+                                         {u"Elm 9"_s, u"$1.3M"_s, u"Jan 2026"_s, u"(12%)"_s},
+                                         {u"<b>Total</b>"_s, u"<b>$9M</b>"_s, u""_s, u"100%"_s}});
+        const auto by = [&](int column, bool down, const QString &search = {}) { return order(writer.arrange(table, {}, column, down, search)); };
+        QCOMPARE(by(-1, false), (QList<int>{0, 1, 2, 3}));
+        QCOMPARE(by(0, false), (QList<int>{0, 2, 1, 3})); // 9 before 10, and the total stays last
+        QCOMPARE(by(1, true), (QList<int>{2, 0, 1, 3}));
+        QCOMPARE(by(2, false), (QList<int>{1, 2, 0, 3}));
+        QCOMPARE(by(3, false), (QList<int>{2, 0, 1, 3})); // what isn't known goes last
+        QCOMPARE(by(3, true), (QList<int>{0, 2, 1, 3}));
+        QCOMPARE(by(1, false, u"ELM"_s), (QList<int>{1, 2}));
+        QCOMPARE(by(-1, false, u"& mar"_s), (QList<int>{0}));
+        QCOMPARE(by(0, false, u"amp;"_s), QList<int>{});
+        // The values count when they are known, not how they are written.
+        const QVariantList values{QVariantList{u"A"_s, 1249.0}, QVariantList{u"B"_s, 1201.0}, QVariantList{u"C"_s, QVariant()}};
+        const QVariantList shown = rows({{u"A"_s, u"1.2K"_s}, {u"B"_s, u"1.2K"_s}, {u"C"_s, u""_s}});
+        QCOMPARE(order(writer.arrange(shown, values, 1, false, {})), (QList<int>{1, 0, 2}));
+    }
+
     void aTableOnDisk()
     {
         QTemporaryDir home;
@@ -127,7 +162,8 @@ private slots:
         const QByteArray config = qgetenv("XDG_CONFIG_HOME");
         qputenv("HOME", home.path().toUtf8());
         qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
-        const QVariantList rows{QVariantList{u"Name"_s, u"Amount"_s}, QVariantList{u"=SUM(A1), \"x\""_s, -12.5}};
+        const QVariantList rows{QVariantList{u"Name"_s, u"Amount"_s}, QVariantList{u"=SUM(A1), \"x\""_s, -12.5},
+                                QVariantList{u"-1+cmd"_s, u"-$5.00"_s}};
         Writer writer;
         const QString first = writer.saveCsv(u"Transactions"_s, rows)[u"path"_s].toString();
         const QString second = writer.saveCsv(u"Transactions"_s, rows)[u"path"_s].toString();
@@ -138,7 +174,7 @@ private slots:
         QFile file(first);
         QVERIFY(file.open(QIODevice::ReadOnly));
         // A text that looks like a formula stays a text, and numbers stay numbers.
-        QCOMPARE(file.readAll(), QByteArray("Name,Amount\r\n\"'=SUM(A1), \"\"x\"\"\",-12.5\r\n"));
+        QCOMPARE(file.readAll(), QByteArray("Name,Amount\r\n\"'=SUM(A1), \"\"x\"\"\",-12.5\r\n'-1+cmd,-$5.00\r\n"));
     }
 
     void charts_data()

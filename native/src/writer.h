@@ -21,6 +21,11 @@ public:
     /// How wide each column of a table should be to fill the width without cutting anything.
     Q_INVOKABLE QVariantList columns(const QStringList &head, const QVariantList &rows, const QVariantList &right, double width,
                                      int size) const;
+    /// Which rows of a table to show, in order: those with every word of the search, sorted by a column (-1 for as they came).
+    /// The values are what the cells were made from. Without them their words are read.
+    Q_INVOKABLE QVariantList arrange(const QVariantList &rows, const QVariantList &values, int column, bool down, const QString &search) const;
+    /// The words of a cell, without its looks.
+    Q_INVOKABLE QString plain(const QString &html) const;
     Q_INVOKABLE QString cell(const QVariant &value, const QString &unit) const;
     Q_INVOKABLE QString money(double value, const QString &currency, int digits) const;
     Q_INVOKABLE QString percent(double rate, int digits, bool sign) const;

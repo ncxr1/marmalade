@@ -3,6 +3,7 @@
 
 #include <QDesktopServices>
 #include <QClipboard>
+#include <QCollator>
 #include <QDateTime>
 #include <QDir>
 #include <QFontMetricsF>
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <optional>
 
 #include "format.h"
 #include "markdown.h"
@@ -98,6 +100,39 @@ QString placed(const QString &path, [[maybe_unused]] const QString &type)
 #endif
 }
 
+/// The number that a cell such as "-$1,234.50", "(4.2%)" or "1.3M" stands for.
+std::optional<double> figure(const QString &text)
+{
+    static const QRegularExpression form(
+        u"^(\\()?([-+\u2212]?)\\s*(?:[A-Z]{0,3}\\p{Sc}|[A-Z]{3}\\s)?\\s*([-+\u2212]?)(\\d[\\d,]*(?:\\.\\d+)?|\\.\\d+)"
+        "\\s*(?:([KMBT])|%|[x\u00d7]|[A-Z]{3})?(\\))?$"_s);
+    const auto match = form.match(text.trimmed());
+    if (!match.hasMatch())
+        return {};
+    double value = match.captured(4).remove(u',').toDouble();
+    if (const QString size = match.captured(5); !size.isEmpty())
+        value *= std::pow(1000, u"KMBT"_s.indexOf(size) + 1);
+    const auto minus = [&](int n) { return match.captured(n) == u"-"_s || match.captured(n) == u"\u2212"_s; };
+    const bool below = minus(2) || minus(3) || (!match.captured(1).isEmpty() && !match.captured(6).isEmpty());
+    return below ? -value : value;
+}
+
+/// A day such as "Dec 31, 2026", or a month such as "Dec 2026", as a number to sort by.
+std::optional<double> day(const QString &text)
+{
+    for (const QString &form : {u"yyyy-MM-dd"_s, u"yyyy-MM"_s, u"MMM d, yyyy"_s, u"MMMM d, yyyy"_s, u"MMM yyyy"_s, u"MMMM yyyy"_s}) {
+        if (const QDate date = QLocale::c().toDate(text.trimmed(), form); date.isValid())
+            return double(date.toJulianDay());
+    }
+    return {};
+}
+
+bool blank(const QString &text)
+{
+    static const QRegularExpression nothing(u"^(?:[-\u2013\u2014]|n/a)?$"_s, QRegularExpression::CaseInsensitiveOption);
+    return nothing.match(text.trimmed()).hasMatch();
+}
+
 } // namespace
 
 QVariantMap Writer::read(const QString &text, bool live, const QVariantMap &colors) const
@@ -166,6 +201,70 @@ QVariantList Writer::columns(const QStringList &head, const QVariantList &rows, 
     return out;
 }
 
+QString Writer::plain(const QString &html) const
+{
+    static const QRegularExpression tags(u"<[^>]*>"_s);
+    QString text = html;
+    text.remove(tags);
+    return text.replace(u"&lt;"_s, u"<"_s).replace(u"&gt;"_s, u">"_s).replace(u"&quot;"_s, u"\""_s).replace(u"&nbsp;"_s, u" "_s)
+        .replace(u"&#39;"_s, u"'"_s).replace(u"&amp;"_s, u"&"_s);
+}
+
+QVariantList Writer::arrange(const QVariantList &rows, const QVariantList &values, int column, bool down, const QString &search) const
+{
+    const QStringList wanted = search.split(u' ', Qt::SkipEmptyParts);
+    QList<qsizetype> order;
+    for (qsizetype r = 0; r < rows.size(); ++r) {
+        QStringList words;
+        if (!wanted.isEmpty()) {
+            for (const QVariant &cell : rows[r].toList())
+                words << plain(cell.toString());
+        }
+        const QString line = words.join(u'\n');
+        if (std::ranges::all_of(wanted, [&](const QString &word) { return line.contains(word, Qt::CaseInsensitive); }))
+            order << r;
+    }
+    if (column >= 0) {
+        // A last row that alone starts in bold sums up the others, and stays under them.
+        const auto bold = [&](qsizetype r) { return rows[r].toList().value(0).toString().startsWith(u"<b>"_s); };
+        const bool sum = rows.size() > 2 && bold(rows.size() - 1) && std::ranges::count_if(order, bold) == 1;
+        const qsizetype sorted = order.size() - (sum && order.contains(rows.size() - 1) ? 1 : 0);
+
+        QHash<qsizetype, QString> texts;
+        QHash<qsizetype, double> figures, days;
+        for (qsizetype i = 0; i < sorted; ++i) {
+            const qsizetype r = order[i];
+            const QVariant value = values.isEmpty() ? rows[r].toList().value(column) : values.value(r).toList().value(column);
+            const QString text = values.isEmpty() ? plain(value.toString()) : value.toString();
+            if (blank(text))
+                continue;
+            texts[r] = text;
+            if (const auto one = figure(text))
+                figures[r] = *one;
+            if (const auto one = day(text))
+                days[r] = *one;
+        }
+        // Numbers and days are sorted as such when most of the column is.
+        const bool numbers = figures.size() * 2 > texts.size(), dates = !numbers && days.size() * 2 > texts.size();
+        const auto &known = numbers ? figures : days;
+        QCollator collator;
+        collator.setNumericMode(true);
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        const auto has = [&](qsizetype r) { return numbers || dates ? known.contains(r) : texts.contains(r); };
+        std::stable_sort(order.begin(), order.begin() + sorted, [&](qsizetype a, qsizetype b) {
+            if (!has(a) || !has(b))
+                return has(a) && !has(b); // cells without a value go last either way
+            if (down)
+                std::swap(a, b);
+            return numbers || dates ? known[a] < known[b] : collator.compare(texts[a], texts[b]) < 0;
+        });
+    }
+    QVariantList out;
+    for (const qsizetype r : order)
+        out << r;
+    return out;
+}
+
 QString Writer::cell(const QVariant &value, const QString &unit) const { return format::cell(value, unit); }
 
 QString Writer::money(double value, const QString &currency, int digits) const { return format::money(value, currency, digits); }
@@ -184,8 +283,8 @@ QVariantMap Writer::saveCsv(const QString &name, const QVariantList &rows) const
         QStringList cells;
         for (const QVariant &value : row.toList()) {
             QString cell = value.toString();
-            // A spreadsheet would run a text that starts like a formula.
-            if (value.typeId() == QMetaType::QString && !cell.isEmpty() && u"=+-@\t"_s.contains(cell[0]))
+            // A spreadsheet would run a text that starts like a formula. A lone figure is no formula.
+            if (value.typeId() == QMetaType::QString && !cell.isEmpty() && !figure(cell) && u"=+-@\t"_s.contains(cell[0]))
                 cell.prepend(u'\'');
             if (cell.contains(u'"') || cell.contains(u',') || cell.contains(u'\n'))
                 cell = u'"' + cell.replace(u'"', u"\"\""_s) + u'"';
