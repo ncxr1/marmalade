@@ -155,4 +155,12 @@ ALTER TABLE conversations ADD COLUMN research INTEGER NOT NULL DEFAULT 0
     R"sql(
 DELETE FROM quotes
 )sql",
+    R"sql(
+CREATE TABLE imported (
+    source TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    columns TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (source, account_id)
+)
+)sql",
 };

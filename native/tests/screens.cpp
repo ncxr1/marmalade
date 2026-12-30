@@ -326,6 +326,66 @@ private slots:
         run(u"Store.assistant = false"_s);
     }
 
+    void aBankFile()
+    {
+        const auto kind = u"ImportSheet"_s;
+        const auto shot = [this](const QString &name) {
+            if (const QString shots = qEnvironmentVariable("MARMALADE_SHOTS"); !shots.isEmpty()) {
+                QTest::qWait(400);
+                qobject_cast<QQuickWindow *>(m_engine->rootObjects().first())->grabWindow().save(shots + u'/' + name + u".png"_s);
+            }
+        };
+        run(u"Store.goPage('money')"_s);
+        QTRY_VERIFY(part(u"MoneyPage"_s));
+        run(u"tab = 'accounts'"_s, u"MoneyPage"_s);
+        QTRY_VERIFY(part(u"Accounts"_s));
+        shot(u"accounts"_s);
+
+        // A CSV file: the columns can be changed, and a new account needs a balance.
+        const QByteArray sheet = json("{'id':'f1','name':'bank.csv','left':1,'head':['When','Who','Sum'],"
+            "'columns':{'date':0,'text':1,'amount':2,'out':-1,'in':-1,'mark':-1,'balance':-1,'flipped':false,'day_first':false,'unsure':true},"
+            "'accounts':[{'name':'bank','kind':'','currency':'','count':214,'holdings':0,'from':'2026-01-03','to':'2026-03-31','balance':null,'balance_date':'',"
+            "'account':0,'sample':[{'date':'2026-03-31','text':'Ash Market','amount':-42.1},{'date':'2026-03-30','text':'Payroll','amount':2000}],"
+            "'targets':[{'id':1,'name':'Checking','currency':'USD','fresh':208,'balance':1158.4}]}]}");
+        m_pretend.say(u"POST /api/money/imports"_s, sheet);
+        run(u"read('file:///nowhere/bank.csv')"_s, kind);
+        QTRY_VERIFY(run(u"file !== null"_s, kind).toBool());
+        QVERIFY(run(u"columnsShown && ready"_s, kind).toBool()); // no date shows which way they are written
+        shot(u"import-csv"_s);
+        m_pretend.say(u"POST /api/money/imports/f1/look"_s, QByteArray(sheet).replace("\"flipped\":false", "\"flipped\":true"));
+        run(u"setWay('plus')"_s, kind);
+        QTRY_COMPARE(text(u"way"_s, kind), u"plus"_s);
+        run(u"save()"_s, kind);
+        QCOMPARE(text(u"problem"_s, kind), u"Give it a name and a balance."_s);
+        run(u"change(0, { balance: '1,200.50', typed: true, kind: 'credit', name: 'Card' })"_s, kind);
+        run(u"columnsShown = false"_s, kind);
+        shot(u"import-new"_s);
+        m_pretend.say(u"POST /api/money/imports/f1/save"_s, json("{'added':208,'known':6,'accounts':1}"));
+        run(u"save()"_s, kind);
+        QTRY_VERIFY(m_pretend.saw(u"POST /api/money/imports/f1/save {\"accounts\":[{\"account\":0,\"balance\":-1200.5,\"kind\":\"credit\",\"name\":\"Card\"}]}"_s));
+        QTRY_COMPARE(text(u"said"_s, u"MoneyPage"_s), u"208 transactions added. 6 were already here."_s);
+        QTRY_VERIFY(!run(u"visible"_s, kind).toBool());
+
+        // An OFX file with two accounts, one of which is known and one is left out.
+        m_pretend.say(u"POST /api/money/imports"_s, json("{'id':'f2','name':'all.qfx','left':0,'head':[],'columns':null,'accounts':["
+            "{'name':'Checking 1222','kind':'cash','currency':'USD','count':12,'holdings':0,'from':'2026-03-01','to':'2026-03-31','balance':500,'balance_date':'2026-03-31','account':1,"
+            "'sample':[],'targets':[{'id':1,'name':'Checking','currency':'USD','fresh':2,'balance':500}]},"
+            "{'name':'Investments 7766','kind':'investment','currency':'USD','count':3,'holdings':4,'from':'2026-03-01','to':'2026-03-02','balance':900,'balance_date':'2026-03-31','account':0,"
+            "'sample':[],'targets':[]}]}"));
+        run(u"read('file:///nowhere/all.qfx')"_s, kind);
+        QTRY_COMPARE(run(u"file ? file.accounts.length : 0"_s, kind).toInt(), 2);
+        QVERIFY(!run(u"columnsShown"_s, kind).toBool());
+        shot(u"import-ofx"_s);
+        run(u"change(1, { skip: true })"_s, kind);
+        m_pretend.say(u"POST /api/money/imports/f2/save"_s, json("{'added':1,'known':0,'accounts':1}"));
+        run(u"save()"_s, kind);
+        QTRY_VERIFY(m_pretend.saw(u"POST /api/money/imports/f2/save {\"accounts\":[{\"account\":1},{\"skip\":true}]}"_s));
+        QTRY_COMPARE(text(u"said"_s, u"MoneyPage"_s), u"1 transaction added."_s);
+
+        m_pretend.say(u"POST /api/money/imports"_s, json("[]"));
+        run(u"Store.goPage('portfolio')"_s);
+    }
+
     void portfolio()
     {
         run(u"Store.goPage('portfolio')"_s);

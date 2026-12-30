@@ -69,6 +69,7 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Hardware meters (memory and NVIDIA graphics card) | Built |
 | Encrypted database, key in the system keyring | Built |
 | SimpleFIN | Built |
+| File import (OFX, QFX, CSV) | Built |
 | Money page: spending, budgets, recurring payments, transactions | Built |
 | Portfolio page: holdings, gains, performance | Built |
 | Finance mode: tools, tables, charts, figure checks | Built |
@@ -76,7 +77,6 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Spaces, with instructions and files | Built |
 | Ready-made `.exe` and `.AppImage` | Planned |
 | Downloading engines and models from inside the app | Planned |
-| File import (OFX, QFX, CSV) | Planned |
 | Saving charts to a page | Planned |
 
 ## Contributing

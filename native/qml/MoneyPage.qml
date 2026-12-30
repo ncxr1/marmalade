@@ -13,6 +13,7 @@ PageFrame {
     property bool syncing: false
     property bool connecting: false
     property string problem: ""
+    property string said: ""
 
     title: "Money"
     waiting: !data && !Store.moneyProblem
@@ -46,9 +47,17 @@ PageFrame {
         color: Theme.bad
         wrapMode: Text.Wrap
     }
+    Text {
+        width: parent.width
+        visible: text !== ""
+        text: page.said
+        color: Theme.dim
+        wrapMode: Text.Wrap
+    }
     ConnectBank {
         visible: page.data !== null && !page.filled
         onByHand: adding.open()
+        onByFile: importing.choose()
     }
     Banner {
         visible: page.link?.kind === "sample"
@@ -57,7 +66,7 @@ PageFrame {
         onPressed: page.connecting = !page.connecting
     }
     ConnectBank {
-        visible: page.connecting && page.link?.kind === "sample"
+        visible: page.connecting && page.filled && page.link?.kind !== "simplefin"
         sample: true
         onDone: page.connecting = false
     }
@@ -74,9 +83,21 @@ PageFrame {
         tight: !Theme.phone && parent.width < 480
         room: parent.width
         options: [["overview", "Overview"], ["transactions", "Transactions"], ["budgets", "Budgets"], ["bills", "Recurring"], ["accounts", "Accounts"]]
-        onChosen: tab => page.tab = tab
+        onChosen: tab => {
+            page.tab = tab;
+            page.said = "";
+        }
     }
     AccountSheet { id: adding }
+    ImportSheet {
+        id: importing
+        onFinished: said => page.said = said
+    }
+    DropArea {
+        parent: page
+        anchors.fill: parent
+        onDropped: event => { if (event.urls.length) importing.read(event.urls[0]); }
+    }
 
     component Tab: Kept {
         property string name
@@ -112,6 +133,10 @@ PageFrame {
     }
     Tab {
         name: "accounts"
-        sourceComponent: Accounts { money: page.data }
+        sourceComponent: Accounts {
+            money: page.data
+            onConnecting: page.connecting = !page.connecting
+            onByFile: importing.choose()
+        }
     }
 }

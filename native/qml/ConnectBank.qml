@@ -9,6 +9,7 @@ Column {
     property string problem: ""
     signal done
     signal byHand
+    signal byFile
 
     width: parent ? Math.min(680, parent.width) : 0
     spacing: 14
@@ -85,6 +86,11 @@ Column {
             color: Theme.brand
             enabled: !connect.busy
             onClicked: connect.run("/api/money/sample", null)
+        }
+        TextButton {
+            text: "Import a bank file"
+            color: Theme.brand
+            onClicked: connect.byFile()
         }
         TextButton {
             text: "Add an account by hand"

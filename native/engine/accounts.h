@@ -17,7 +17,7 @@ struct Account {
     double balance;
     QJsonValue available;
     QString balanceDate;
-    bool owed, hidden, byHand; // by hand: added by the user, who keeps its balance
+    bool owed, hidden, byHand, byFile; // by hand: added by the user, who keeps its balance
     QJsonObject json() const;
 };
 
@@ -34,7 +34,15 @@ QList<Account> list(const Db &db, bool hidden = true);
 /// An account for a bank or lender that can't be connected.
 qint64 add(const Db &db, const Given &given, const QString &currency);
 void change(const Db &db, qint64 id, const Given &given);
-/// Only one added by hand. A bank's accounts go when the bank is disconnected.
+/// An account that files from its bank fill. The name and kind are in what is given.
+qint64 addFromFile(const Db &db, const Given &given, const QString &institution, const QString &currency, double balance, const QString &day);
+/// Saves payments, sorted into categories. The numbers they came with are made unique.
+void addTransactions(const Db &db, qint64 account, const QString &kind, const QList<SimpleFin::Transaction> &found);
+void setHoldings(const Db &db, qint64 account, const SimpleFin::Account &found);
+void setBalance(const Db &db, qint64 account, double balance, const QString &day);
+/// The sample data and its budgets make room for real accounts.
+void forgetSample(const Db &db);
+/// Only one added by hand or from a file. A bank's accounts go when the bank is disconnected.
 bool remove(const Db &db, qint64 id);
 /// The connection that holds them goes with the last one.
 void forgetEmptyManual(const Db &db);

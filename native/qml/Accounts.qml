@@ -6,6 +6,8 @@ Column {
     id: page
 
     required property var money
+    signal connecting
+    signal byFile
     readonly property var groups: [...sheet.kinds.map(([kind, name]) => ({ name, accounts: money.accounts.filter(a => a.kind === kind && !a.hidden) })),
         { name: "Hidden", accounts: money.accounts.filter(a => a.hidden) }].filter(g => g.accounts.length)
 
@@ -13,9 +15,22 @@ Column {
     spacing: 22
 
     AccountSheet { id: sheet }
-    PillButton {
-        text: "Add account"
-        onClicked: sheet.show(null)
+    Flow {
+        width: parent.width
+        spacing: 8
+        PillButton {
+            text: "Add account"
+            onClicked: sheet.show(null)
+        }
+        PillButton {
+            text: "Import file"
+            onClicked: page.byFile()
+        }
+        PillButton {
+            visible: !page.money.connection
+            text: "Connect bank"
+            onClicked: page.connecting()
+        }
     }
     Repeater {
         model: page.groups

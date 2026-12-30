@@ -27,7 +27,8 @@ const QStringList KINDS{u"cash"_s, u"savings"_s, u"credit"_s, u"loan"_s, u"inves
 constexpr qint64 HOUR = 3600, FRESH = 20 * HOUR;
 constexpr double MOST = 1e12;
 // The account that collects typed holdings is worth what those holdings are, so it isn't one kept by hand.
-const QByteArray ACCOUNTS = "SELECT a.*, c.kind = 'manual' AND a.source_id != 'manual' AS by_hand "
+const QByteArray ACCOUNTS = "SELECT a.*, c.kind = 'manual' AND a.source_id LIKE 'hand-%' AS by_hand, "
+                            "c.kind = 'manual' AND a.source_id LIKE 'file-%' AS by_file "
                             "FROM accounts a JOIN connections c ON c.id = a.connection_id ";
 
 bool isDebt(const QString &kind)
@@ -65,9 +66,8 @@ std::optional<Db::Row> connectionRow(const Db &db)
     return db.row("SELECT * FROM connections WHERE kind IN ('simplefin', 'sample') LIMIT 1");
 }
 
-void keepBalance(const Db &db, qint64 id, double balance)
+void keepBalance(const Db &db, qint64 id, double balance, const QString &day = iso(Accounts::today()))
 {
-    const QString day = iso(Accounts::today());
     db.run("UPDATE accounts SET balance = ?, balance_date = ? WHERE id = ?", {balance, day, id});
     db.run("INSERT INTO balances VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET balance = excluded.balance", {id, day, balance});
 }
@@ -80,11 +80,26 @@ QHash<QString, QString> rules(const Db &db)
     return found;
 }
 
+/// A payment that came in with a file earlier becomes the one the bank sends now, so that it isn't there twice.
+void takeOver(const Db &db, qint64 id, const QList<SimpleFin::Transaction> &found)
+{
+    const char *FILED = "account_id = ? AND (source_id LIKE 'ofx:%' OR source_id LIKE 'csv:%')";
+    if (!db.row((QByteArray("SELECT 1 FROM transactions WHERE ") + FILED).constData(), {id}))
+        return;
+    const QByteArray sql = QByteArray("UPDATE transactions SET source_id = ? WHERE id = (SELECT id FROM transactions WHERE ") + FILED
+        + " AND abs(amount - ?) < 0.005 AND abs(julianday(date) - julianday(?)) <= ? ORDER BY abs(julianday(date) - julianday(?)), id LIMIT 1)";
+    QSet<QString> known;
+    for (const Db::Row &row : db.rows("SELECT source_id FROM transactions WHERE account_id = ?", {id}))
+        known << row[u"source_id"].toString();
+    for (const int days : {0, 3}) // the ones on the same day first
+        for (const SimpleFin::Transaction &item : found)
+            if (!known.contains(item.id) && db.run(sql.constData(), {item.id, id, item.amount, item.date, days, item.date}))
+                known << item.id;
+}
+
 void saveTransactions(const Db &db, qint64 id, const QString &kind, const QList<SimpleFin::Transaction> &found,
                       const QHash<QString, QString> &chosen)
 {
-    // A pending item often comes back under a new id once it posts, so all of them are replaced.
-    db.run("DELETE FROM transactions WHERE account_id = ? AND pending = 1", {id});
     for (const SimpleFin::Transaction &item : found) {
         const QString merchant = Categories::merchantOf(item.description);
         const bool filed = chosen.contains(merchant);
@@ -133,6 +148,13 @@ void saveHoldings(const Db &db, qint64 id, const SimpleFin::Account &found)
     }
 }
 
+/// The connection that holds what the user added.
+qint64 manual(const Db &db)
+{
+    const auto known = db.row("SELECT id FROM connections WHERE kind = 'manual' LIMIT 1");
+    return known ? known->value(u"id"_s).toInteger() : Accounts::addConnection(db, u"manual"_s);
+}
+
 QStringList recentRequests(const Db::Row &connection)
 {
     QStringList found;
@@ -158,7 +180,8 @@ QJsonObject Account::json() const
 {
     return {{u"id"_s, id},           {u"institution"_s, institution}, {u"name"_s, name},   {u"kind"_s, kind},
             {u"currency"_s, currency}, {u"balance"_s, balance},       {u"available"_s, available}, {u"balance_date"_s, balanceDate},
-            {u"owed"_s, owed},       {u"hidden"_s, hidden},           {u"by_hand"_s, byHand}};
+            {u"owed"_s, owed},       {u"hidden"_s, hidden},           {u"by_hand"_s, byHand},
+            {u"by_file"_s, byFile}};
 }
 
 namespace Accounts {
@@ -217,8 +240,54 @@ QList<Account> list(const Db &db, bool hidden)
         found << Account{row[u"id"].toInteger(),          row[u"institution"].toString(), row[u"name"].toString(),
                          row[u"kind"].toString(),         row[u"currency"].toString(),    row[u"balance"].toDouble(),
                          row[u"available"],               row[u"balance_date"].toString(), row[u"owed"].toInt() != 0,
-                         row[u"hidden"].toInt() != 0,     row[u"by_hand"].toInt() != 0};
+                         row[u"hidden"].toInt() != 0,     row[u"by_hand"].toInt() != 0,
+                         row[u"by_file"].toInt() != 0};
     return found;
+}
+
+qint64 addFromFile(const Db &db, const Given &given, const QString &institution, const QString &currency, double balance, const QString &day)
+{
+    const QString name = given.text(u"name", 1, 80).trimmed(), kind = given.text(u"kind");
+    if (name.isEmpty())
+        Given::wrong(u"name"_s);
+    if (!KINDS.contains(kind))
+        Given::wrong(u"kind"_s);
+    db.run("INSERT INTO accounts (connection_id, source_id, institution, name, kind, kind_chosen, currency, balance, balance_date) "
+           "VALUES (?,?,?,?,?,1,?,0,?)",
+           {manual(db), u"file-"_s + newId().left(16), institution.isEmpty() ? u"From a file"_s : institution, name, kind, currency, day});
+    const qint64 id = db.lastId();
+    keepBalance(db, id, balance, day);
+    return id;
+}
+
+void addTransactions(const Db &db, qint64 account, const QString &kind, const QList<SimpleFin::Transaction> &found)
+{
+    QSet<QString> taken;
+    for (const Db::Row &row : db.rows("SELECT source_id FROM transactions WHERE account_id = ?", {account}))
+        taken << row[u"source_id"].toString();
+    QList<SimpleFin::Transaction> named = found;
+    for (SimpleFin::Transaction &one : named) {
+        if (one.id.endsWith(u':') || taken.contains(one.id))
+            one.id += u'#' + newId();
+        taken << one.id;
+    }
+    saveTransactions(db, account, kind, named, rules(db));
+}
+
+void setHoldings(const Db &db, qint64 account, const SimpleFin::Account &found)
+{
+    saveHoldings(db, account, found);
+}
+
+void setBalance(const Db &db, qint64 account, double balance, const QString &day)
+{
+    keepBalance(db, account, balance, day);
+}
+
+void forgetSample(const Db &db)
+{
+    if (db.run("DELETE FROM connections WHERE kind = 'sample'"))
+        db.run("DELETE FROM budgets");
 }
 
 qint64 add(const Db &db, const Given &given, const QString &currency)
@@ -230,8 +299,7 @@ qint64 add(const Db &db, const Given &given, const QString &currency)
         Given::wrong(u"kind"_s);
     const double balance = numberIn(given, u"balance"_s);
     Together all(db);
-    const auto known = db.row("SELECT id FROM connections WHERE kind = 'manual' LIMIT 1");
-    const qint64 connection = known ? known->value(u"id"_s).toInteger() : addConnection(db, u"manual"_s);
+    const qint64 connection = manual(db);
     db.run("INSERT INTO accounts (connection_id, source_id, institution, name, kind, kind_chosen, currency, balance, "
            "balance_date, owed) VALUES (?,?,?,?,?,1,?,0,?,?)",
            {connection, u"hand-"_s + newId().left(16), u"Added by you"_s, name, kind, currency, iso(today()), isDebt(kind)});
@@ -269,19 +337,21 @@ void change(const Db &db, qint64 id, const Given &given)
         const QString before = row->value(u"kind"_s).toString(), kind = values.value(u"kind"_s, before).toString();
         kept = signedBalance(typed.value_or(isDebt(before) ? std::abs(balance) : balance), isDebt(kind));
         values[u"owed"_s] = isDebt(kind);
-    } else if (typed) {
-        throw Problem{422, u"That balance comes from your bank."_s};
-    } else if (values.contains(u"owed"_s)) {
+    } else {
+        if (typed && !row->value(u"by_file"_s).toInt())
+            throw Problem{422, u"That balance comes from your bank."_s};
         // Turning it off gives back the plain number until the next sync brings the bank's own.
-        values[u"balance"_s] = values[u"owed"_s].toBool() ? -std::abs(balance) : std::abs(balance);
+        if (values.contains(u"owed"_s))
+            values[u"balance"_s] = values[u"owed"_s].toBool() ? -std::abs(balance) : std::abs(balance);
+        if (typed)
+            kept = signedBalance(*typed, values.value(u"owed"_s, row->value(u"owed"_s).toInt() != 0).toBool());
     }
-    if (values.isEmpty())
-        return;
     QStringList columns;
     for (const QString &name : values.keys())
         columns << name + u" = ?"_s;
     Together all(db);
-    db.run(u"UPDATE accounts SET %1 WHERE id = ?"_s.arg(columns.join(u", ")).toUtf8().constData(), values.values() + QVariantList{id});
+    if (!values.isEmpty())
+        db.run(u"UPDATE accounts SET %1 WHERE id = ?"_s.arg(columns.join(u", ")).toUtf8().constData(), values.values() + QVariantList{id});
     if (values.contains(u"balance"_s))
         db.run("UPDATE balances SET balance = CASE WHEN ? THEN -abs(balance) ELSE abs(balance) END WHERE account_id = ?",
                {values[u"owed"_s], id});
@@ -293,7 +363,7 @@ void change(const Db &db, qint64 id, const Given &given)
 bool remove(const Db &db, qint64 id)
 {
     const auto row = db.row((ACCOUNTS + "WHERE a.id = ?").constData(), {id});
-    if (!row || !row->value(u"by_hand"_s).toInt())
+    if (!row || (!row->value(u"by_hand"_s).toInt() && !row->value(u"by_file"_s).toInt()))
         return false;
     Together all(db);
     db.run("DELETE FROM accounts WHERE id = ?", {id});
@@ -349,6 +419,9 @@ void save(const Db &db, qint64 connection, const QList<SimpleFin::Account> &all,
         }
         db.run("INSERT INTO balances (account_id, date, balance) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET balance = excluded.balance",
                {id, iso(day), balance});
+        // A pending item often comes back under a new id once it posts, so all of them are replaced.
+        db.run("DELETE FROM transactions WHERE account_id = ? AND pending = 1", {id});
+        takeOver(db, id, found.transactions);
         saveTransactions(db, id, kind, found.transactions, chosen);
         saveHoldings(db, id, found);
     }
@@ -466,10 +539,7 @@ void connectBank(const QString &token)
     }
     const Db db = Db::open();
     Together all(db);
-    if (connectionRow(db)) { // the sample data and its budgets
-        db.run("DELETE FROM connections WHERE kind = 'sample'");
-        db.run("DELETE FROM budgets");
-    }
+    forgetSample(db);
     addConnection(db, u"simplefin"_s);
     all.keep();
 }

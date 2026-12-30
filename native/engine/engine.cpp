@@ -13,6 +13,7 @@
 #include "files.h"
 #include "given.h"
 #include "helper.h"
+#include "imports.h"
 #include "insights.h"
 #include "keys.h"
 #include "llama.h"
@@ -132,13 +133,20 @@ QJsonValue gone(bool was, const QString &what)
     return {};
 }
 
-QJsonValue addFile(const Ask &ask, const Parts &parts)
+/// The name of a file that was sent, once it is sure that it isn't too large.
+QString nameOf(const Ask &ask)
 {
     const QString name = Files::tidy(QUrl::fromPercentEncoding(ask.headers.value("x-file-name")));
     if (name.isEmpty())
         throw Problem{422, u"The file needs a name."_s};
     if (ask.body.size() > Engine::LARGEST_FILE)
         throw Problem{413, u"%1 is over %2 MB."_s.arg(name).arg(Engine::LARGEST_FILE / 1024 / 1024)};
+    return name;
+}
+
+QJsonValue addFile(const Ask &ask, const Parts &parts)
+{
+    const QString name = nameOf(ask);
     const Db db = Db::open();
     needSpace(db, parts[0]);
     return Files::add(db, parts[0], name, ask.body.size(), Files::read(name, ask.body));
@@ -337,6 +345,11 @@ const QList<Route> &routes()
               [](auto &, const Parts &parts) {
                   return gone(Accounts::remove(Db::open(), parts[0].toLongLong()), u"account added by hand"_s);
               }, 204),
+        route(u"POST"_s, u"/api/money/imports"_s, [](const Ask &ask, auto &) { return Imports::open(Db::open(), nameOf(ask), ask.body); }),
+        route(u"POST"_s, u"/api/money/imports/*/look"_s,
+              [](const Ask &ask, const Parts &parts) { return Imports::look(Db::open(), parts[0], Given(ask.body)); }),
+        route(u"POST"_s, u"/api/money/imports/*/save"_s,
+              [](const Ask &ask, const Parts &parts) { return Imports::save(Db::open(), parts[0], Given(ask.body)); }),
         route(u"PUT"_s, u"/api/money/bills"_s,
               [](const Ask &ask, auto &) {
                   Insights::setBill(Db::open(), Given(ask.body));

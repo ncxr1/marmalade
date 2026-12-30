@@ -14,7 +14,9 @@ Sheet {
     property string problem: ""
     readonly property bool debt: kind === "credit" || kind === "loan"
     readonly property bool byHand: account ? account.by_hand : true
-    readonly property real shown: !account ? 0 : account.kind === "credit" || account.kind === "loan" ? Math.abs(account.balance) : account.balance
+    readonly property bool byFile: account?.by_file ?? false
+    // What is owed is typed as a plain number.
+    readonly property real shown: !account ? 0 : account.kind !== "credit" && account.kind !== "loan" ? account.balance : byFile ? -account.balance : Math.abs(account.balance)
 
     title: account ? "Edit account" : "Add account"
 
@@ -36,7 +38,7 @@ Sheet {
         close();
     }
     function save() {
-        const amount = byHand ? Store.amountFrom(balance.text) : shown;
+        const amount = byHand || byFile ? Store.amountFrom(balance.text) : shown;
         if (!account && (!name.text.trim() || amount === null)) {
             problem = "Give it a name and a balance.";
             return;
@@ -57,7 +59,7 @@ Sheet {
         if (owed !== account.owed && !account.by_hand)
             change.owed = owed;
         if (amount !== shown)
-            change.balance = amount;
+            change.balance = byFile && (account.kind === "credit" || account.kind === "loan") ? -amount : amount;
         if (away !== account.hidden)
             change.hidden = away;
         Client.call("PATCH", `/api/money/accounts/${account.id}`, change, done);
@@ -108,8 +110,8 @@ Sheet {
         }
     }
     Labeled {
-        visible: sheet.byHand
-        name: sheet.debt ? "Amount you owe" : "Balance"
+        visible: sheet.byHand || sheet.byFile
+        name: (sheet.byFile ? sheet.account.kind === "credit" || sheet.account.kind === "loan" : sheet.debt) ? "Amount you owe" : "Balance"
         Field {
             id: balance
             width: parent.width
@@ -149,7 +151,7 @@ Sheet {
         width: parent.width
         height: 38
         PillButton {
-            visible: sheet.account !== null && sheet.byHand
+            visible: sheet.account !== null && (sheet.byHand || sheet.byFile)
             anchors.verticalCenter: parent.verticalCenter
             text: "Hold to delete"
             danger: true
