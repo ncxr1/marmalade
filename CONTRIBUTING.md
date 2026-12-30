@@ -19,7 +19,7 @@ cd marmalade
 ./check
 ```
 
-This runs ruff (lint and format), pyright and pytest for the backend, and builds and tests the desktop app. It prints each step and lists any that failed.
+This runs ruff (lint and format) and pyright, builds the app, and tests it with pytest and Qt Test. It prints each step and lists any that failed.
 
 `./check --quick` skips pyright and the tests. The commit hook installed by `./check --install-hooks` runs the quick version and refuses the commit if something fails.
 

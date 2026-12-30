@@ -15,8 +15,3 @@ def data_dir() -> Path:
         path = Path.home() / ".local" / "share" / "marmalade"
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def engine_url() -> str:
-    """Base URL of the local OpenAI-compatible engine. Override with MARMALADE_ENGINE_URL."""
-    return os.environ.get("MARMALADE_ENGINE_URL", "http://127.0.0.1:8081/v1").rstrip("/")

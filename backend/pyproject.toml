@@ -1,16 +1,9 @@
 [project]
 name = "marmalade"
 version = "0.1.0"
-description = "An AI chat app built for finance, from everyday budgeting to investment research"
+description = "What Marmalade needs Python for: Yahoo Finance and a sealed box for model-written code"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.168.4",
-    "firecrawl-anydoc>=0.2.5",
-    "httpx2>=2.18.1",
-    "keyring>=25.7.0",
-    "numpy>=2.5.5",
-    "sqlcipher3>=0.7.0",
-    "uvicorn>=0.58.0",
     "wasmtime>=51.0.0",
     "yfinance>=1.9.0",
 ]
@@ -21,10 +14,12 @@ package = false
 [dependency-groups]
 dev = [
     "httpx2>=2.18.1",
+    "pandas>=2.3",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
+    "sqlcipher3>=0.7.0",
 ]
 
 [tool.ruff]
@@ -44,4 +39,3 @@ strict = ["marmalade"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-n 4"
-markers = ["python_only: about the insides of the Python engine"]

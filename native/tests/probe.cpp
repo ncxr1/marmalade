@@ -10,8 +10,10 @@
 #include "calc.h"
 #include "categories.h"
 #include "figures.h"
+#include "files.h"
 #include "hours.h"
 #include "insights.h"
+#include "keys.h"
 #include "llama.h"
 #include "market.h"
 #include "place.h"
@@ -22,6 +24,7 @@
 #include "simplefin.h"
 #include "tools.h"
 #include "waits.h"
+#include "websearch.h"
 #include "wire.h"
 #include "worth.h"
 
@@ -145,6 +148,27 @@ struct Given {
                                   plan[u"needed"].toInt(), plan[u"summary"].toString(), plan[u"problem"].toString()};
     }
 };
+
+QList<SimpleFin::Account> banksOf(const QJsonValue &value)
+{
+    QList<SimpleFin::Account> all;
+    for (const QJsonValue &one : value.toArray()) {
+        SimpleFin::Account account{one[u"id"].toString(), one[u"institution"].toString(), one[u"name"].toString(), one[u"currency"].toString(),
+                                   one[u"balance"].toDouble(), number<double>(one[u"available"]), one[u"balance_date"].toString()};
+        for (const QJsonValue &item : one[u"transactions"].toArray())
+            account.transactions << SimpleFin::Transaction{item[0].toString(), item[1].toString(), item[2].toDouble(), item[3].toString(), item[4].toBool()};
+        for (const QJsonValue &item : one[u"holdings"].toArray())
+            account.holdings << SimpleFin::Holding{item[0].toString(), item[1].toString(), item[2].toDouble(), number<double>(item[3]), number<double>(item[4])};
+        all << account;
+    }
+    return all;
+}
+
+/// What the web is searched with, for these settings and the service at this address.
+QList<Web::Service> servicesFor(const QJsonArray &a)
+{
+    return Web::services(Settings().with(a[0].toObject()), Target{a[1].toString(), u"some"_s, a[2].toString()});
+}
 
 /// Every tool there is, whatever the settings say.
 Tools allTools()
@@ -382,13 +406,73 @@ const QHash<QString, Piece> &pieces()
          [](const QJsonArray &a) {
              const Db db = Db::open();
              const QDate day = QDate::fromString(a[0].toString(), Qt::ISODate);
-             QJsonArray bills, months;
+             QJsonArray bills, months, budgets;
              for (const Insights::Recurring &one : Insights::recurring(db, day))
                  bills << one.json();
              for (const Insights::Month &one : Insights::months(db, 13, day))
                  months << one.json();
+             for (const Insights::Budget &one : Insights::budgets(db, day))
+                 budgets << one.json();
              return QJsonObject{{u"recurring"_s, bills}, {u"months"_s, months}, {u"notices"_s, Insights::notices(db, day)},
-                                {u"pace"_s, Insights::pace(db, day).json()}, {u"cash"_s, Insights::cashHistory(db, day)}};
+                                {u"pace"_s, Insights::pace(db, day).json()}, {u"cash"_s, Insights::cashHistory(db, day)},
+                                {u"budgets"_s, budgets}};
+         }},
+        {u"save"_s, // what a bank sent, and the day it did
+         [](const QJsonArray &a) {
+             const Db db = Db::open();
+             const QJsonValue there = Accounts::connection(db);
+             const qint64 link = there.isObject() ? db.row("SELECT id FROM connections")->value(u"id"_s).toInteger() : Accounts::addConnection(db, u"simplefin"_s);
+             Accounts::save(db, link, banksOf(a[0]), QDate::fromString(a[1].toString(), Qt::ISODate));
+             Accounts::markTransfers(db);
+             return true;
+         }},
+        {u"month"_s,
+         [](const QJsonArray &a) {
+             const QDate day = QDate::fromString(a[0].toString(), Qt::ISODate);
+             return QJsonArray{Insights::monthStart(day, a[1].toInt()).toString(Qt::ISODate), Insights::monthEnd(day).toString(Qt::ISODate)};
+         }},
+        {u"file"_s, // its name and what is in it
+         [](const QJsonArray &a) { return QJsonArray{Files::tidy(a[0].toString()), Files::read(a[0].toString(), QByteArray::fromBase64(a[1].toString().toLatin1()))}; }},
+        {u"save_key"_s,
+         [](const QJsonArray &a) {
+             Keys::save(a[0].toString(), a[1].toString());
+             return true;
+         }},
+        {u"load_key"_s,
+         [](const QJsonArray &a) {
+             const QString key = Keys::load(a[0].toString());
+             return key.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(key);
+         }},
+        {u"remove_key"_s,
+         [](const QJsonArray &a) {
+             Keys::remove(a[0].toString());
+             return true;
+         }},
+        {u"services"_s, // settings, the model's address and its key
+         [](const QJsonArray &a) {
+             QJsonArray all;
+             for (const Web::Service &one : servicesFor(a))
+                 all << one.id;
+             return all;
+         }},
+        {u"search"_s, // the same, then the question and maybe the one service to ask
+         [](const QJsonArray &a) {
+             QList<Web::Service> with = servicesFor(a);
+             if (const QString only = a[4].toString(); !only.isEmpty())
+                 with.removeIf([&only](const Web::Service &one) { return one.id != only; });
+             const auto [found, by] = Web::search(with, a[3].toString(), {});
+             QJsonArray all;
+             for (const Web::Found &one : found)
+                 all << QJsonObject{{u"title"_s, one.title}, {u"url"_s, one.url}, {u"text"_s, one.text}, {u"date"_s, one.date}};
+             return QJsonArray{all, by};
+         }},
+        {u"links"_s, [](const QJsonArray &a) { return QJsonArray::fromStringList(Web::links(a[0].toString()).values()); }},
+        {u"site"_s, [](const QJsonArray &a) { return Web::site(a[0].toString()); }},
+        {u"short_links"_s, // shortened, shortened again and put back
+         [](const QJsonArray &a) {
+             Web::ShortLinks names;
+             const QString sent = names.shorten(a[0].toString()), again = names.shorten(a[0].toString());
+             return QJsonArray{sent, again, names.restore(sent)};
          }},
     };
     return all;

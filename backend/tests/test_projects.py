@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-from fastapi.testclient import TestClient
+import httpx2
 
-from marmalade.wire import Delta
-from tests.conftest import Script
+from tests.engine import Delta, Script
 
 
-def test_a_project_can_be_made_changed_and_listed(client: TestClient) -> None:
+def test_a_project_can_be_made_changed_and_listed(client: httpx2.Client) -> None:
     made = client.post("/api/projects", json={"name": "  Buying   a house "}).json()
     assert made["name"] == "Buying a house" and made["instructions"] == ""
     client.post("/api/projects", json={"name": "a trip"})
@@ -19,7 +18,7 @@ def test_a_project_can_be_made_changed_and_listed(client: TestClient) -> None:
     assert client.patch("/api/projects/none", json={"name": "x"}).status_code == 404
 
 
-def test_its_chats_follow_its_instructions(client: TestClient, script: Script) -> None:
+def test_its_chats_follow_its_instructions(client: httpx2.Client, script: Script) -> None:
     seen = script([[Delta(content="Hi")], [Delta(content="Hi")]])
     project = client.post("/api/projects", json={"name": "Home"}).json()["id"]
     client.patch(f"/api/projects/{project}", json={"instructions": "Answer in rhyme."})
@@ -33,7 +32,7 @@ def test_its_chats_follow_its_instructions(client: TestClient, script: Script) -
     assert told == [True, False]
 
 
-def test_deleting_a_project_keeps_its_chats(client: TestClient) -> None:
+def test_deleting_a_project_keeps_its_chats(client: httpx2.Client) -> None:
     project = client.post("/api/projects", json={"name": "Home"}).json()["id"]
     chat = client.post("/api/conversations").json()["id"]
     moved = client.patch(f"/api/conversations/{chat}", json={"project_id": project})
@@ -45,7 +44,7 @@ def test_deleting_a_project_keeps_its_chats(client: TestClient) -> None:
     assert client.delete(f"/api/projects/{project}").status_code == 404
 
 
-def test_a_chat_needs_a_project_that_is_there(client: TestClient) -> None:
+def test_a_chat_needs_a_project_that_is_there(client: httpx2.Client) -> None:
     assert client.post("/api/conversations", json={"project_id": "none"}).status_code == 404
     chat = client.post("/api/conversations").json()["id"]
     answer = client.patch(f"/api/conversations/{chat}", json={"project_id": "none"})

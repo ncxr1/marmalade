@@ -1,20 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Files in projects. The sample files are made up and built here, byte by byte."""
 
+import base64
 import io
-import subprocess
 import zipfile
 from urllib.parse import quote
 
-import anydoc
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade import files, projects, settings, tools
-from marmalade.wire import Delta
-from tests.conftest import Script
-from tests.test_finance import call
+from tests.engine import (
+    Delta,
+    Refused,
+    Script,
+    call,
+    change,
+    messages,
+    new_chat,
+    talk,
+)
+from tests.engine import ask as piece
 
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
@@ -46,22 +51,22 @@ def word(*paragraphs: str) -> bytes:
 
 
 @pytest.fixture
-def project(client: TestClient) -> str:
+def project(client: httpx2.Client) -> str:
     return client.post("/api/projects", json={"name": "Home"}).json()["id"]
 
 
-def put(client: TestClient, project: str, name: str, data: bytes) -> httpx2.Response:
+def put(client: httpx2.Client, project: str, name: str, data: bytes) -> httpx2.Response:
     url = f"/api/projects/{project}/files"
     return client.post(url, content=data, headers={"X-File-Name": quote(name)})
 
 
-def ask(client: TestClient, project: str, content: str = "Look") -> list[dict[str, object]]:
-    chat = client.post("/api/conversations", json={"project_id": project}).json()["id"]
-    client.post(f"/api/conversations/{chat}/messages", json={"content": content})
-    return client.get(f"/api/conversations/{chat}").json()["messages"][-1]["steps"]
+def ask(project: str, content: str = "Look") -> list[dict[str, object]]:
+    chat = new_chat(project_id=project)
+    talk(content, chat=chat)
+    return messages(chat)[-1]["steps"]
 
 
-def test_files_are_added_listed_replaced_and_removed(client: TestClient, project: str) -> None:
+def test_files_are_added_listed_replaced_and_removed(client: httpx2.Client, project: str) -> None:
     added = put(client, project, "Été 2027.docx", word("The roof costs $14,800."))
     assert added.status_code == 201 and added.json()["name"] == "Été 2027.docx"
     put(client, project, "a list.csv", b"Bank,Rate\nBirch,4.29\n")
@@ -86,63 +91,82 @@ def test_files_are_added_listed_replaced_and_removed(client: TestClient, project
     ],
 )
 def test_a_file_that_cannot_be_read_is_refused(
-    client: TestClient, project: str, name: str, data: bytes, said: str
+    client: httpx2.Client, project: str, name: str, data: bytes, said: str
 ) -> None:
     answer = put(client, project, name, data)
     assert answer.status_code == 422 and said in answer.json()["detail"]
     assert client.get(f"/api/projects/{project}/files").json() == []
 
 
-def test_a_scan_is_refused_and_never_sent_away(monkeypatch: pytest.MonkeyPatch) -> None:
-    def scanned(*given: object, **more: object) -> str:
-        assert not more  # nothing that would let a service read it
-        problem = anydoc.NeedsOcrError("scan")
-        problem.pages, problem.page_count = pages, 3
-        raise problem
+def pdf(*pages: str) -> bytes:
+    """A PDF with these lines on its pages. A page without any is a picture."""
+    drawn = [
+        "BT /F 12 Tf " + " ".join(
+            f"1 0 0 1 72 {720 - 20 * n} Tm ({line}) Tj" for n, line in enumerate(page.split("\n"))
+        ) + " ET" if page else "q 612 0 0 792 0 0 cm /I Do Q"
+        for page in pages
+    ]  # fmt: skip
+    kids = " ".join(f"{5 + 2 * n} 0 R" for n in range(len(pages)))
+    dots = b"\x80" * 64 * 64
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray "
+        b"/BitsPerComponent 8 /Length 4096 >>\nstream\n" + dots + b"\nendstream",
+    ]
+    for n, draw in enumerate(drawn):
+        uses = "/Font << /F 3 0 R >>" if pages[n] else "/XObject << /I 4 0 R >>"
+        objects += [
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {6 + 2 * n} 0 R "
+            f"/Resources << {uses} >> >>".encode(),
+            f"<< /Length {len(draw)} >>\nstream\n{draw}\nendstream".encode(),
+        ]
+    file, places = b"%PDF-1.4\n", list[int]()
+    for number, body in enumerate(objects, 1):
+        places.append(len(file))
+        file += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    table = "".join(f"{place:010} 00000 n \n" for place in places)
+    return (
+        file
+        + (
+            f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}"
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{len(file)}\n%%EOF\n"
+        ).encode()
+    )
 
-    monkeypatch.setattr(files.anydoc, "to_markdown_bytes", scanned)
-    pages = [1, 2, 3]
-    with pytest.raises(files.FileProblem, match="It is a scan"):
-        files.read("lease.pdf", b"")
-    pages = [2]
-    with pytest.raises(files.FileProblem, match="scans or pictures: 2"):
-        files.read("lease.pdf", b"")
+
+def read(name: str, data: bytes) -> str:
+    return piece("file", name, base64.b64encode(data).decode())[1]
 
 
-def test_a_table_in_a_pdf_keeps_its_rows(monkeypatch: pytest.MonkeyPatch) -> None:
-    torn = "|01-02|Rent||\n|--|--|--|\n\n|||950.00|"
-    given: list[object] = []
-
-    def run(command: list[str], **more: object) -> subprocess.CompletedProcess[bytes]:
-        given.append(more["input"])
-        return subprocess.CompletedProcess(command, 0, b"01-02 Rent    950.00  \n\n\f")
-
-    monkeypatch.setattr(files.anydoc, "to_markdown_bytes", lambda *_: torn)
-    monkeypatch.setattr(files.shutil, "which", lambda _: "/usr/bin/pdftotext")
-    monkeypatch.setattr(files.subprocess, "run", run)
-    assert files.read("a.pdf", b"%PDF-1.4") == "01-02 Rent    950.00" and given == [b"%PDF-1.4"]
-    monkeypatch.setattr(files.shutil, "which", lambda _: None)
-    assert files.read("a.pdf", b"%PDF-1.4") == torn
-    assert files.read("a.docx", b"") == torn and len(given) == 1
+def test_a_pdf_is_read_and_a_scan_is_refused() -> None:
+    text = "The lease runs for twelve months.\nThe rent is $950.00 a month."
+    assert "The rent is $950.00 a month." in read("lease.pdf", pdf(text))
+    with pytest.raises(Refused, match="It is a scan"):
+        read("lease.pdf", pdf("", ""))
+    with pytest.raises(Refused, match="scans or pictures: 2"):
+        read("lease.pdf", pdf(text, ""))
 
 
-@pytest.mark.python_only
-def test_a_file_that_is_too_large_is_refused(
-    client: TestClient, project: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(projects, "LARGEST", 1024**2)
-    assert put(client, project, "big.txt", b"a" * (1024**2 + 1)).status_code == 413
+def test_a_file_that_is_too_large_is_refused(client: httpx2.Client, project: str) -> None:
+    answer = put(client, project, "big.txt", b"a" * (100 * 1024 * 1024 + 1))
+    assert answer.status_code == 413 and "100 MB" in answer.json()["detail"]
+    assert client.get(f"/api/projects/{project}/files").json() == []
 
 
 def test_names_and_plain_text() -> None:
-    assert files.tidy("C:\\Users\\me\\my\n  lease.pdf") == "my lease.pdf"
-    assert files.tidy("../../etc/passwd") == "passwd"
-    assert files.read("a.txt", "Prix : 5 €".encode("utf-16")) == "Prix : 5 €"
-    assert files.read("a.md", b"\xef\xbb\xbf# Hi") == "# Hi"
+    def tidy(name: str) -> str:
+        return piece("file", name, base64.b64encode(b"Hi").decode())[0]
+
+    assert tidy("C:\\Users\\me\\my\n  lease.txt") == "my lease.txt"
+    assert tidy("../../etc/passwd") == "passwd"
+    assert read("a.txt", "Prix : 5 €".encode("utf-16")) == "Prix : 5 €"
+    assert read("a.md", b"\xef\xbb\xbf# Hi") == "# Hi"
 
 
 def test_a_chat_reads_and_searches_the_files_of_its_project(
-    client: TestClient, script: Script, project: str
+    client: httpx2.Client, script: Script, project: str
 ) -> None:
     clauses = "\n".join(f"Clause {n}. The ordinary terms apply here." for n in range(3000))
     put(client, project, "Offer.txt", f"{clauses}\nYou may prepay 15% a year.".encode())
@@ -156,7 +180,7 @@ def test_a_chat_reads_and_searches_the_files_of_its_project(
             [Delta(content="15%, says Offer.txt.")],
         ]
     )
-    steps = ask(client, project)
+    steps = ask(project)
     told = str(seen[0].messages[0]["content"])
     assert "The space's files: Offer.txt, Report.docx." in told
     assert "in a search" not in told  # the web is off
@@ -169,16 +193,15 @@ def test_a_chat_reads_and_searches_the_files_of_its_project(
 
 
 def test_only_chats_of_a_project_with_files_can_read_them(
-    client: TestClient, script: Script, project: str
+    client: httpx2.Client, script: Script, project: str
 ) -> None:
     seen = script([[Delta(content="Hi")]] * 3)
-    ask(client, project)
+    ask(project)
     put(client, project, "a.txt", b"Hello")
-    settings.change({"web_search": True})
-    ask(client, project)
-    other = client.post("/api/conversations").json()["id"]
-    client.post(f"/api/conversations/{other}/messages", json={"content": "Look"})
+    change(web_search=True)
+    ask(project)
+    talk("Look", mode="chat")
     offered = [{tool["function"]["name"] for tool in request.tools} for request in seen]
     assert ["read_file" in names for names in offered] == [False, True, False]
     assert "Never put a name, an address, an amount" in str(seen[1].messages[0]["content"])
-    assert {tool.name for tool in tools.FILES} == {"search_files", "read_file"}
+    assert {"search_files", "read_file"} <= offered[1]

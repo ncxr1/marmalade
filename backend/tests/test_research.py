@@ -1,40 +1,39 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Research: the questions of a report, looked into side by side."""
 
-import asyncio
 import json
-from collections.abc import AsyncIterator
-from contextlib import closing
+import time
+from collections.abc import Callable
 from typing import Any
 
+import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade import agent, chat, settings, store
-from marmalade.db import connect
-from marmalade.money import sample
-from marmalade.wire import Delta, EngineError, Request
-from tests.conftest import Script
-from tests.test_chat import read_events
-from tests.test_finance import call
+from tests.engine import (
+    Delta,
+    Refused,
+    Request,
+    Script,
+    World,
+    ask,
+    call,
+    change,
+    messages,
+    read_events,
+)
+
+pytestmark = pytest.mark.usefixtures("money")
 
 
-@pytest.fixture(autouse=True)
-def money() -> None:
-    with closing(connect()) as conn:
-        sample.load(conn)
-
-
-def start(client: TestClient, mode: str = "finance") -> str:
+def start(client: httpx2.Client, mode: str = "finance") -> str:
     made = client.post("/api/conversations", json={"mode": mode, "research": True}).json()
     assert made["research"] is True
     return made["id"]
 
 
-def send(client: TestClient, chat_id: str, text: str) -> tuple[list[Any], dict[str, Any]]:
+def send(client: httpx2.Client, chat_id: str, text: str) -> tuple[list[Any], dict[str, Any]]:
     reply = client.post(f"/api/conversations/{chat_id}/messages", json={"content": text})
-    messages = client.get(f"/api/conversations/{chat_id}").json()["messages"]
-    return read_events(reply.text), messages[-1]
+    return read_events(reply.text), messages(chat_id)[-1]
 
 
 def names(request: Request) -> set[str]:
@@ -42,7 +41,7 @@ def names(request: Request) -> set[str]:
 
 
 def test_each_question_is_looked_into_and_then_the_report_is_written(
-    client: TestClient, script: Script
+    client: httpx2.Client, script: Script
 ) -> None:
     guess = [Delta(content="They spend $123.45 a month on dining.")]
     seen = script(
@@ -82,7 +81,7 @@ def test_each_question_is_looked_into_and_then_the_report_is_written(
     assert [data.get("ok") for name, data in events if name == "step"][-1] is True
 
 
-def test_a_follow_up_has_the_findings(client: TestClient, script: Script) -> None:
+def test_a_follow_up_has_the_findings(client: httpx2.Client, script: Script) -> None:
     seen = script(
         [
             call("research", questions=["One?"]),
@@ -99,21 +98,18 @@ def test_a_follow_up_has_the_findings(client: TestClient, script: Script) -> Non
     assert "- The answer is blue." in str(seen[3].messages) and "research" not in names(seen[3])
 
 
-def replies(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
-    settings.change({"engine_source": "external"})
+@pytest.fixture
+def replies(outside: World) -> Callable[[Callable[[Request], list[Delta]]], None]:
+    """Has the model answer by what it is asked."""
 
-    async def stream(request: Request) -> AsyncIterator[Delta]:
-        for delta in answer(request):
-            yield delta
-            await asyncio.sleep(0)
+    def use(answer: Callable[[Request], list[Delta]]) -> None:
+        outside.model = answer
 
-    monkeypatch.setattr(chat, "stream_chat", stream)
+    change(engine_source="external")
+    return use
 
 
-@pytest.mark.python_only
-def test_one_that_fails_does_not_take_the_others_along(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_one_that_fails_does_not_take_the_others_along(client: httpx2.Client, replies: Any) -> None:
     broken = {"Bad?"}
 
     def answer(request: Request) -> list[Delta]:
@@ -124,10 +120,10 @@ def test_one_that_fails_does_not_take_the_others_along(
                 [Delta(content="Report")] if done else call("research", questions=["Bad?", "Ok?"])
             )
         if any(f"Your question:\n{question}" in asked for question in broken):
-            raise EngineError("It fell over.")
+            raise Refused("It fell over.")
         return [Delta(content="Found it.")]
 
-    replies(monkeypatch, answer)
+    replies(answer)
     chat_id = start(client)
     _, reply = send(client, chat_id, "Go")
     first, second = reply["steps"][0]["parts"]
@@ -136,36 +132,37 @@ def test_one_that_fails_does_not_take_the_others_along(
 
     broken.add("Ok?")
     events, _ = send(client, chat_id, "Go again")
-    assert dict(events)["error"]["message"] == "It fell over."
+    assert "It fell over." in dict(events)["error"]["message"]
 
 
-@pytest.mark.python_only
-def test_stopping_keeps_what_was_found(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stopping_keeps_what_was_found(client: httpx2.Client, replies: Any) -> None:
     def answer(request: Request) -> list[Delta]:
-        if "Your question:" not in str(request.messages[1]["content"]):
+        asked = str(request.messages[1]["content"])
+        if "Your question:" not in asked:
             return call("research", questions=["One?", "Two?"])
+        if "Two?" in asked.partition("Your question:")[2]:
+            time.sleep(1)
         return [Delta(content="Found it.")]
 
-    replies(monkeypatch, answer)
-    with closing(connect()) as conn:
-        made = store.create_conversation(conn, "finance", research=True)
-        store.add_message(conn, made.id, "user", "Go")
+    replies(answer)
+    chat = start(client)
+    url = f"/api/conversations/{chat}/messages"
+    with client.stream("POST", url, json={"content": "Go"}) as reply:
+        for line in reply.iter_lines():
+            if '"result"' in line and "Found it." in line:
+                break
+    said = messages(chat)
+    for _ in range(100):
+        if len(said) == 2:
+            break
+        time.sleep(0.05)
+        said = messages(chat)
+    step = said[1]["steps"][0]
+    assert [p["result"] for p in step["parts"]] == ["Found it.", ""]
+    assert "Found it." in step["result"] and not step["ok"]
 
-    async def stop_early() -> None:
-        events = chat.reply_events(made.id)
-        async for event in events:
-            if event.startswith("event: part") and '"result"' in event:
-                await events.aclose()
-                return
 
-    asyncio.run(stop_early())
-    with closing(connect()) as conn:
-        reply = store.get_messages(conn, made.id)[-1]
-    assert [p["result"] for p in reply.steps[0]["parts"]] == ["Found it.", ""]
-    assert "Found it." in reply.steps[0]["result"] and not reply.steps[0]["ok"]
-
-
-def test_research_needs_somewhere_to_look(client: TestClient, script: Script) -> None:
+def test_research_needs_somewhere_to_look(client: httpx2.Client, script: Script) -> None:
     script([])
     reply = client.post(
         f"/api/conversations/{start(client, 'chat')}/messages", json={"content": "Go"}
@@ -173,7 +170,7 @@ def test_research_needs_somewhere_to_look(client: TestClient, script: Script) ->
     assert "Turn on Web or Finance" in dict(read_events(reply.text))["error"]["message"]
 
 
-def test_too_many_questions_go_back(client: TestClient, script: Script) -> None:
+def test_too_many_questions_go_back(client: httpx2.Client, script: Script) -> None:
     seen = script(
         [
             call("research", questions=[f"{n}?" for n in range(9)]),
@@ -187,7 +184,7 @@ def test_too_many_questions_go_back(client: TestClient, script: Script) -> None:
     assert json.dumps(reply["steps"])
 
 
-def test_an_answer_that_repeats_itself_is_stopped(client: TestClient, script: Script) -> None:
+def test_an_answer_that_repeats_itself_is_stopped(client: httpx2.Client, script: Script) -> None:
     stuck = [Delta(content="6dGaq9kL6SMLoUoM") for _ in range(500)]
     seen = script(
         [
@@ -201,9 +198,7 @@ def test_an_answer_that_repeats_itself_is_stopped(client: TestClient, script: Sc
     assert "6SML" not in str(seen[2].messages) and reply["content"] == "# Report"
 
 
-def test_a_very_long_link_comes_back_whole(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_very_long_link_comes_back_whole(client: httpx2.Client, replies: Any) -> None:
     long = "https://www.google.com/goto?url=" + "CAESkAEB" * 40
     sent: list[str] = []
 
@@ -211,12 +206,12 @@ def test_a_very_long_link_comes_back_whole(
         sent.append(str(request.messages[-1]["content"]))
         return [Delta(content=f"It is [here]({sent[-1].split()[-1]}).")]
 
-    replies(monkeypatch, answer)
+    replies(answer)
     chat_id = client.post("/api/conversations", json={"mode": "chat"}).json()["id"]
     _, reply = send(client, chat_id, f"What is at {long}")
     assert len(sent[0]) < 70 and reply["content"] == f"It is [here]({long})."
 
 
 def test_a_table_is_not_taken_for_an_answer_that_repeats_itself() -> None:
-    assert agent.unstuck("|" + "---|" * 200) is None
-    assert agent.unstuck("".join(f"| {n} | $5 |\n" for n in range(200))) is None
+    assert ask("unstuck", "|" + "---|" * 200) is None
+    assert ask("unstuck", "".join(f"| {n} | $5 |\n" for n in range(200))) is None

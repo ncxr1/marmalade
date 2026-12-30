@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import base64
 import json
-from collections.abc import Callable
-from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade.db import connect
-from marmalade.money import accounts, simplefin
-from marmalade.money.simplefin import SimpleFinError, claim_url, cost_per_share, mask, read
+from tests.engine import Refused, Row, World, ask, sql, waits
 
 TODAY = date.today()
 CLAIM = "https://bridge.simplefin.org/simplefin/claim/abc"
@@ -48,8 +43,11 @@ def body(**more: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+answers: list[dict[str, Any]] = []
+
+
 @pytest.fixture
-def server(monkeypatch: pytest.MonkeyPatch) -> list[httpx2.Request]:
+def server(outside: World) -> list[httpx2.Request]:
     """A stand-in SimpleFIN server. Change `answers` to change what it says."""
     seen: list[httpx2.Request] = []
 
@@ -59,36 +57,38 @@ def server(monkeypatch: pytest.MonkeyPatch) -> list[httpx2.Request]:
             return httpx2.Response(200, text=ACCESS)
         return httpx2.Response(200, json=answers[min(len(seen), len(answers)) - 1])
 
-    monkeypatch.setattr(simplefin, "_transport", httpx2.MockTransport(handle))
-    answers.clear()
-    answers.append(body())
+    outside.bank = handle
+    answers[:] = [body()]
     return seen
 
 
-answers: list[dict[str, Any]] = []
+@pytest.fixture
+def connected(client: httpx2.Client, server: list[httpx2.Request]) -> list[httpx2.Request]:
+    assert client.post("/api/money/connect", json={"token": token()}).status_code == 200
+    return server
 
 
-def respond(monkeypatch: pytest.MonkeyPatch, reply: Callable[[], httpx2.Response]) -> None:
-    monkeypatch.setattr(simplefin, "_transport", httpx2.MockTransport(lambda _: reply()))
+def read(bank: dict[str, Any]) -> Row:
+    return ask("read_bank", bank, TODAY)
 
 
 def test_only_simplefin_addresses_are_used() -> None:
-    assert claim_url(f" {token()[:20]}\n{token()[20:]} ") == CLAIM
-    assert claim_url(token().rstrip("=")) == CLAIM
+    assert ask("claim_url", f" {token()[:20]}\n{token()[20:]} ") == CLAIM
+    assert ask("claim_url", token().rstrip("=")) == CLAIM
     for bad in (
         "http://bridge.simplefin.org/simplefin/claim/abc",
         "https://simplefin.org.evil.example/claim/abc",
         "https://evilsimplefin.org/claim/abc",
         "https://bridge.simplefin.org@evil.example/claim/abc",
     ):
-        with pytest.raises(SimpleFinError):
-            claim_url(token(bad))
-    with pytest.raises(SimpleFinError):
-        claim_url("hello")
+        with pytest.raises(Refused):
+            ask("claim_url", token(bad))
+    with pytest.raises(Refused):
+        ask("claim_url", "hello")
 
 
 def test_connecting_brings_everything_in_and_never_shows_the_secret(
-    client: TestClient, server: list[httpx2.Request], data_dir: Path
+    client: httpx2.Client, server: list[httpx2.Request], data_dir: Path
 ) -> None:
     client.post("/api/money/sample")
     response = client.post("/api/money/connect", json={"token": token()})
@@ -114,72 +114,64 @@ def test_connecting_brings_everything_in_and_never_shows_the_secret(
 
 
 def test_syncing_again_updates_without_duplicates(
-    server: list[httpx2.Request], monkeypatch: pytest.MonkeyPatch
+    client: httpx2.Client, connected: list[httpx2.Request]
 ) -> None:
-    accounts.connect_bank(token())
-    accounts.sync(first=True)
-    with closing(connect()) as conn:
-        first = conn.execute("SELECT id FROM transactions WHERE source_id = 't1'").fetchone()["id"]
-        accounts.set_category(conn, first, "Gifts and donations", every=False)
+    [[first]] = sql("SELECT id FROM transactions WHERE source_id = 't1'")
+    client.patch(f"/api/money/transactions/{first}", json={"category": "Gifts and donations"})
 
     later = body()
     items = later["accounts"][0]["transactions"]
     items[1] = {"id": "t2-posted", "posted": at(0), "amount": "-9.99", "description": "SPOTIFY"}
     answers[:] = [later]
-    monkeypatch.setattr(simplefin, "SHORTEST_GAP", timedelta(0))
-    accounts.sync()
-    with closing(connect()) as conn:
-        rows = conn.execute(
-            "SELECT source_id, category, pending FROM transactions ORDER BY source_id"
-        ).fetchall()
-    assert [tuple(r) for r in rows] == [
+    waits(sync=0)
+    assert client.post("/api/money/sync").status_code == 200
+    assert sql("SELECT source_id, category, pending FROM transactions ORDER BY source_id") == [
         ("t1", "Gifts and donations", 0),  # what the user chose stays
         ("t2-posted", "Subscriptions", 0),  # and the pending copy is gone
     ]
-    span = dict(server[-1].url.params)
+    span = dict(connected[-1].url.params)
     assert int(span["end-date"]) - int(span["start-date"]) <= 9 * 86400  # only the last days
 
 
-def test_syncing_too_often_is_refused(server: list[httpx2.Request]) -> None:
-    accounts.connect_bank(token())
-    accounts.sync(first=True)
-    with pytest.raises(SimpleFinError, match="Just synced"):
-        accounts.sync()
-    many = [(accounts.now() - timedelta(hours=1)).isoformat()] * simplefin.DAILY_REQUESTS
-    with closing(connect()) as conn, conn:
-        conn.execute("UPDATE connections SET requests = ?", (json.dumps(many),))
-    count = len(server)
-    with pytest.raises(SimpleFinError, match="tomorrow"):
-        accounts.sync()
-    assert len(server) == count
+def test_syncing_too_often_is_refused(
+    client: httpx2.Client, connected: list[httpx2.Request]
+) -> None:
+    def refused() -> str:
+        reply = client.post("/api/money/sync")
+        assert reply.status_code == 409
+        return reply.json()["detail"]
+
+    assert "Just synced" in refused()
+    many = [(datetime.now(UTC) - timedelta(hours=1)).isoformat()] * 20
+    sql("UPDATE connections SET requests = ?", json.dumps(many))
+    count = len(connected)
+    assert "tomorrow" in refused()
+    assert len(connected) == count
 
 
 @pytest.mark.parametrize(
     ("status", "words"), [(402, "payment"), (403, "no longer accepts"), (500, "error 500")]
 )
 def test_a_failed_sync_keeps_what_was_there(
-    client: TestClient,
-    server: list[httpx2.Request],
-    monkeypatch: pytest.MonkeyPatch,
+    client: httpx2.Client,
+    connected: list[httpx2.Request],
+    outside: World,
     status: int,
     words: str,
 ) -> None:
-    accounts.connect_bank(token())
-    accounts.sync(first=True)
-    monkeypatch.setattr(simplefin, "SHORTEST_GAP", timedelta(0))
-    respond(monkeypatch, lambda: httpx2.Response(status, text="user:s3cret"))
+    waits(sync=0)
+    outside.bank = lambda _: httpx2.Response(status, text="user:s3cret")
     response = client.post("/api/money/sync")
     assert response.status_code == 409
     assert words in response.json()["detail"] and "s3cret" not in response.text
     after = client.get("/api/money").json()
     assert after["totals"]["cash"] == 1500.25
     assert words in after["connection"]["last_error"]
-    with closing(connect()) as conn:
-        assert accounts.due(conn) is False  # it doesn't try again right away
+    assert ask("chores") is False  # it doesn't try again right away
 
 
-def test_a_used_token_warns_the_user(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
-    respond(monkeypatch, lambda: httpx2.Response(403))
+def test_a_used_token_warns_the_user(client: httpx2.Client, outside: World) -> None:
+    outside.bank = lambda _: httpx2.Response(403)
     client.post("/api/money/sample")
     response = client.post("/api/money/connect", json={"token": token()})
     assert response.status_code == 400
@@ -187,7 +179,7 @@ def test_a_used_token_warns_the_user(monkeypatch: pytest.MonkeyPatch, client: Te
     assert client.get("/api/money").json()["connection"]["kind"] == "sample"  # nothing changed
 
 
-def test_disconnecting_deletes_everything(client: TestClient, server: Any) -> None:
+def test_disconnecting_deletes_everything(client: httpx2.Client, server: Any) -> None:
     client.post("/api/money/connect", json={"token": token()})
     assert client.delete("/api/money/connection").status_code == 204
     after = client.get("/api/money").json()
@@ -205,48 +197,59 @@ def test_reads_the_older_format_and_skips_what_is_broken() -> None:
                 {"id": "z", "name": "Bad", "balance": "NaN"},
                 "nonsense",
             ],
-        },
-        TODAY,
+        }
     )
-    assert [(a.source_id, a.institution) for a in answer.accounts] == [("x", "Old Bank")]
+    assert [(a[0], a[1]) for a in answer.accounts] == [("x", "Old Bank")]
     assert "pw" not in answer.notices[0]
 
 
-def test_first_sync_walks_back_in_windows(server: list[httpx2.Request]) -> None:
+def test_first_sync_walks_back_in_windows(
+    client: httpx2.Client, server: list[httpx2.Request]
+) -> None:
     old = body()
     old["accounts"][0]["transactions"] = [
         {"id": "t0", "posted": at(100), "amount": "-5", "description": "KROGER"}
     ]
     empty = body()
     empty["accounts"][0]["transactions"] = []
-    answers[:] = [body(), empty, old, empty, empty]
-    answer, requests = simplefin.fetch(ACCESS, None, TODAY)
-    assert requests == 5  # it stops after two empty windows
-    assert {t.source_id for t in answer.accounts[0].transactions} == {"t0", "t1", "t2"}
-    assert answer.accounts[0].balance == 1500.25  # from the newest window
+    claimed: dict[str, Any] = {}
+    answers[:] = [claimed, body(), empty, old, empty, empty]
+    client.post("/api/money/connect", json={"token": token()})
+    assert len([r for r in server if r.method == "GET"]) == 5  # it stops after two empty windows
+    assert {row[0] for row in sql("SELECT source_id FROM transactions")} == {"t0", "t1", "t2"}
+    assert client.get("/api/money").json()["totals"]["cash"] == 1500.25  # from the newest window
 
 
 def test_cost_basis_is_read_either_way() -> None:
-    assert cost_per_share(10, 1000, 800, None) == 80  # for the whole position
-    assert cost_per_share(100, 10000, 80, None) == 80  # already per share
-    assert cost_per_share(10, 1000, 800, 79) == 79
-    assert cost_per_share(10, 1000, None, None) is None
+    def cost(shares: float, value: float, basis: float | None, price: float | None) -> float | None:
+        bank = body()
+        held = {"id": "h", "symbol": "ZZZ", "shares": shares, "market_value": value,
+                "cost_basis": basis, "purchase_price": price}  # fmt: skip
+        bank["accounts"][0]["holdings"] = [held]
+        return read(bank).accounts[0][8][0][4]
+
+    assert cost(10, 1000, 800, None) == 80  # for the whole position
+    assert cost(100, 10000, 80, None) == 80  # already per share
+    assert cost(10, 1000, 800, 79) == 79
+    assert cost(10, 1000, None, None) is None
 
 
 def test_a_day_is_never_in_the_future() -> None:
     late = body()
     late["accounts"][0]["balance-date"] = at(-1)
     late["accounts"][0]["transactions"][0]["posted"] = at(-1)
-    found = read(late, TODAY).accounts[0]
-    assert found.balance_date == found.transactions[0].date == TODAY.isoformat()
+    found = read(late).accounts[0]
+    assert found[6] == found[7][0][1] == TODAY.isoformat()
 
 
-def test_a_moved_address_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
-    respond(monkeypatch, lambda: httpx2.Response(302, headers={"location": "https://x.example"}))
-    with pytest.raises(SimpleFinError, match="moved"):
-        simplefin.claim(token())
+def test_a_moved_address_is_explained(client: httpx2.Client, outside: World) -> None:
+    outside.bank = lambda _: httpx2.Response(302, headers={"location": "https://x.example"})
+    refused = client.post("/api/money/connect", json={"token": token()})
+    assert refused.status_code == 400 and "moved" in refused.json()["detail"]
 
 
 def test_long_numbers_are_masked() -> None:
-    assert mask("Checking 000123456789") == "Checking ••6789"
-    assert mask("401k 2024") == "401k 2024"
+    bank = body()
+    for name, shown in (("Checking 000123456789", "Checking ••6789"), ("401k 2024", "401k 2024")):
+        bank["accounts"][0]["name"] = name
+        assert read(bank).accounts[0][2] == shown

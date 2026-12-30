@@ -2,14 +2,13 @@
 import socket
 import stat
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
+import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade import chat, engines
-from marmalade.wire import Delta, Request
+from tests.engine import ask, pretend
 
 FAKE_SERVER = """#!/usr/bin/env python3
 import http.server, json, signal, sys
@@ -43,9 +42,7 @@ def free_port() -> int:
 
 
 @pytest.fixture
-def fake_llama(
-    data_dir: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[int]:
+def fake_llama(data_dir: Path, client: httpx2.Client) -> Iterator[int]:
     build = data_dir / "engines" / "llama.cpp" / "llama-b1"
     build.mkdir(parents=True)
     binary = build / "llama-server"
@@ -56,13 +53,13 @@ def fake_llama(
     (models / "small.gguf").write_bytes(b"x" * 1024)
     (models / "other.gguf").write_bytes(b"x" * 2048)
     port = free_port()
-    monkeypatch.setenv("MARMALADE_ENGINE_URL", f"http://127.0.0.1:{port}/v1")
+    pretend(engine=f"http://127.0.0.1:{port}/v1")
     client.patch("/api/settings", json={"device": "cpu"})
     yield port
-    engines.stop()
+    ask("stop")
 
 
-def wait_for(client: TestClient, state: str) -> dict[str, object]:
+def wait_for(client: httpx2.Client, state: str) -> dict[str, object]:
     status: dict[str, object] = {}
     for _ in range(100):
         status = client.get("/api/engine").json()
@@ -72,18 +69,18 @@ def wait_for(client: TestClient, state: str) -> dict[str, object]:
     raise AssertionError(f"never reached {state}: {status}")
 
 
-def start(client: TestClient, model: str) -> int:
+def start(client: httpx2.Client, model: str) -> int:
     return client.post("/api/engine/start", json={"model_file": model}).status_code
 
 
-def test_lists_models_and_the_build(client: TestClient, fake_llama: int) -> None:
+def test_lists_models_and_the_build(client: httpx2.Client, fake_llama: int) -> None:
     body = client.get("/api/settings").json()
     assert [m["file"] for m in body["models"]] == ["other.gguf", "small.gguf"]
     assert body["engine_build"] == "Vulkan"
     assert body["model_file"] is None  # two models and none chosen
 
 
-def test_start_then_stop(client: TestClient, fake_llama: int) -> None:
+def test_start_then_stop(client: httpx2.Client, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
     status = wait_for(client, "running")
     assert status["model"] is not None and str(status["model"]).endswith("small")
@@ -92,20 +89,20 @@ def test_start_then_stop(client: TestClient, fake_llama: int) -> None:
     wait_for(client, "stopped")
 
 
-def test_switching_models_stops_the_old_one_first(client: TestClient, fake_llama: int) -> None:
+def test_switching_models_stops_the_old_one_first(client: httpx2.Client, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
     wait_for(client, "running")
-    first = engines._process  # pyright: ignore[reportPrivateUsage]
-    assert first is not None
+    first = Path(f"/proc/{ask('running')[1]}")
+    assert first.exists()
     assert start(client, "other.gguf") == 202
-    assert first.poll() is not None  # the old engine had fully exited
+    assert not first.exists()  # the old engine had fully exited
     status = wait_for(client, "running")
     assert str(status["model"]).endswith("other")
     settings_now = client.get("/api/settings").json()["settings"]
     assert settings_now["model_file"] == "other.gguf"
 
 
-def test_refuses_when_something_else_holds_the_port(client: TestClient, fake_llama: int) -> None:
+def test_refuses_when_something_else_holds_the_port(client: httpx2.Client, fake_llama: int) -> None:
     with socket.socket() as squatter:
         squatter.bind(("127.0.0.1", fake_llama))
         squatter.listen()
@@ -114,15 +111,15 @@ def test_refuses_when_something_else_holds_the_port(client: TestClient, fake_lla
     assert "already using port" in response.json()["detail"]
 
 
-def test_will_not_stop_an_engine_it_did_not_start(client: TestClient, fake_llama: int) -> None:
+def test_will_not_stop_an_engine_it_did_not_start(client: httpx2.Client, fake_llama: int) -> None:
     assert client.post("/api/engine/stop").status_code == 409
 
 
-def test_an_unknown_model_is_refused(client: TestClient, fake_llama: int) -> None:
+def test_an_unknown_model_is_refused(client: httpx2.Client, fake_llama: int) -> None:
     assert start(client, "missing.gguf") == 409
 
 
-def test_changed_settings_ask_for_a_restart(client: TestClient, fake_llama: int) -> None:
+def test_changed_settings_ask_for_a_restart(client: httpx2.Client, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
     assert wait_for(client, "running")["restart"] is None
 
@@ -136,43 +133,37 @@ def test_changed_settings_ask_for_a_restart(client: TestClient, fake_llama: int)
 
 
 def test_a_message_starts_the_engine_with_the_settings(
-    client: TestClient, fake_llama: int, monkeypatch: pytest.MonkeyPatch
+    client: httpx2.Client, fake_llama: int
 ) -> None:
-    async def stream(request: Request) -> AsyncIterator[Delta]:
-        yield Delta(content="Hi")
-
-    monkeypatch.setattr(chat, "stream_chat", stream)
     client.patch("/api/settings", json={"model_file": "small.gguf"})
     conversation = client.post("/api/conversations").json()["id"]
     url = f"/api/conversations/{conversation}/messages"
 
     text = client.post(url, json={"content": "Hello"}).text
     assert "Loading the model" in text and "event: done" in text
-    live = engines.running()
-    assert live is not None and live.model == "small.gguf"
+    assert ask("running")[0] == "small.gguf"
 
     assert "Loading" not in client.post(url, json={"content": "Again"}).text
     client.patch("/api/settings", json={"model_file": "other.gguf"})
     assert "Loading" in client.post(url, json={"content": "And now"}).text
-    live = engines.running()
-    assert live is not None and live.model == "other.gguf"
+    assert ask("running")[0] == "other.gguf"
 
 
-def test_using_another_engine_stops_ours(client: TestClient, fake_llama: int) -> None:
+def test_using_another_engine_stops_ours(client: httpx2.Client, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
     online = {"engine_source": "external", "engine_url": "https://one.example/v1"}
     client.patch("/api/settings", json=online)
-    assert not engines.managed()
+    assert ask("running") is None
     # And back: the address of the other one has nothing to do with ours.
     client.patch("/api/settings", json={"engine_source": "managed"})
     assert start(client, "small.gguf") == 202
     wait_for(client, "running")
 
 
-def test_an_idle_engine_is_stopped(client: TestClient, fake_llama: int) -> None:
+def test_an_idle_engine_is_stopped(client: httpx2.Client, fake_llama: int) -> None:
     assert start(client, "small.gguf") == 202
-    assert engines.stop_if_idle(5) is False
-    engines._last_used -= 301  # pyright: ignore[reportPrivateUsage]
-    assert engines.stop_if_idle(0) is False
-    assert engines.stop_if_idle(5) is True
-    assert not engines.managed()
+    assert ask("stop_if_idle", 5) is False
+    pretend(minute=0)
+    assert ask("stop_if_idle", 0) is False
+    assert ask("stop_if_idle", 5) is True
+    assert ask("running") is None

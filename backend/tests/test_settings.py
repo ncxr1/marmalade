@@ -3,31 +3,44 @@ import struct
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade import engines, settings
-from marmalade.gguf import ModelFacts, facts_from, model_facts
-from marmalade.hardware import Memory
-from marmalade.plan import MIB, Model, Situation, abilities, notes, plan_engine
-from marmalade.settings import Settings
+from tests.engine import Row, ask, change, settings, world
 
-FACTS = ModelFacts("some", 131072, 40, 81920, tools=True, thinking=False)
-SMALL = Model("small.gguf", "small", 2000 * MIB, FACTS)
-BIG = Model("big.gguf", "big", 9000 * MIB, FACTS)
-LAPTOP = Memory(ram_free=9000, ram_total=16000, gpu_free=5800, gpu_total=6000)
+MIB = 1024 * 1024
+FACTS = {
+    "context": 131072, "layers": 40, "kv_bytes_per_token": 81920, "tools": True, "thinking": False
+}  # fmt: skip
+SMALL = {"file": "small.gguf", "name": "small", "size": 2000 * MIB, "facts": FACTS}
+BIG = {"file": "big.gguf", "name": "big", "size": 9000 * MIB, "facts": FACTS}
+LAPTOP = {"ram_free": 9000, "ram_total": 16000, "gpu_free": 5800, "gpu_total": 6000}
 
 
-def test_defaults_are_returned_when_nothing_is_saved(client: TestClient) -> None:
+def plan(model: dict[str, Any], memory: dict[str, int] = LAPTOP, **chosen: Any) -> Row:
+    return ask("plan", {"model": model, "memory": memory, "settings": chosen})
+
+
+def notes(model: dict[str, Any], planned: Row | None = None, **chosen: Any) -> list[Row]:
+    return ask("notes", {"model": model, "plan": planned, "settings": chosen})
+
+
+def abilities(model: dict[str, Any], context: int | None = None, **chosen: Any) -> Row:
+    return ask("abilities", {
+        "model": model, "plan": plan(model, **chosen), "context": context, "settings": chosen,
+    })  # fmt: skip
+
+
+def test_defaults_are_returned_when_nothing_is_saved(client: httpx2.Client) -> None:
     body = client.get("/api/settings").json()
     assert body["settings"] == body["defaults"]
     assert body["key_place"] == "file"
 
 
-def test_one_change_leaves_the_rest_alone(client: TestClient, data_dir: Path) -> None:
-    client.patch("/api/settings", json={"temperature": 0.9})
-    client.patch("/api/settings", json={"engine_url": "http://127.0.0.1:9/v1/"})
-    loaded = settings.load()
+def test_one_change_leaves_the_rest_alone(data_dir: Path) -> None:
+    change(temperature=0.9)
+    change(engine_url="http://127.0.0.1:9/v1/")
+    loaded = settings()
     assert loaded.temperature == 0.9
     assert loaded.engine_url == "http://127.0.0.1:9/v1"
     assert (data_dir / "settings.json").stat().st_mode & 0o777 == 0o600
@@ -35,21 +48,24 @@ def test_one_change_leaves_the_rest_alone(client: TestClient, data_dir: Path) ->
 
 @pytest.mark.parametrize(
     "patch",
-    [{"temperature": 5}, {"engine_url": "nope"}, {"theme": "pink"}, {"no_such_setting": 1}],
-)
+    [
+        {"temperature": 5}, {"engine_url": "nope"}, {"theme": "pink"}, {"no_such_setting": 1},
+        {"reply_length": "endless"}, {"context": "x"},
+    ],
+)  # fmt: skip
 def test_bad_values_are_refused_and_nothing_is_saved(
-    client: TestClient, patch: dict[str, Any]
+    client: httpx2.Client, patch: dict[str, Any]
 ) -> None:
     assert client.patch("/api/settings", json=patch).status_code == 422
-    assert settings.load() == Settings()
+    assert settings() == client.get("/api/settings").json()["defaults"]
 
 
-def test_a_damaged_file_falls_back_to_the_defaults(data_dir: Path) -> None:
+def test_a_damaged_file_falls_back_to_the_defaults(client: httpx2.Client, data_dir: Path) -> None:
     file = data_dir / "settings.json"
     file.write_text("{ nope")
-    assert settings.load() == Settings()
+    assert settings() == client.get("/api/settings").json()["defaults"]
     file.write_text('{"temperature": "hot", "theme": "dark", "old_setting": 1}')
-    loaded = settings.load()
+    loaded = settings()
     assert (loaded.temperature, loaded.theme) == (0.3, "dark")
 
 
@@ -57,60 +73,54 @@ def test_a_damaged_file_falls_back_to_the_defaults(data_dir: Path) -> None:
 
 
 def test_automatic_length_is_the_longest_that_fits() -> None:
-    plan = plan_engine(SMALL, Settings(), LAPTOP)
-    assert (plan.device, plan.context) == ("gpu", 32768)
-    tight = Memory(ram_free=9000, ram_total=16000, gpu_free=3300, gpu_total=6000)
-    plan = plan_engine(SMALL, Settings(), tight)
-    assert (plan.device, plan.context) == ("gpu", 8192)
+    found = plan(SMALL)
+    assert (found.device, found.context) == ("gpu", 32768)
+    found = plan(SMALL, LAPTOP | {"gpu_free": 3300})
+    assert (found.device, found.context) == ("gpu", 8192)
 
 
 def test_choosing_the_cpu_changes_what_fits() -> None:
-    low = Memory(ram_free=4500, ram_total=16000, gpu_free=5800, gpu_total=6000)
-    plan = plan_engine(SMALL, Settings(device="cpu"), low)
-    assert (plan.device, plan.gpu_layers, plan.context) == ("cpu", 0, 4096)
+    found = plan(SMALL, LAPTOP | {"ram_free": 4500}, device="cpu")
+    assert (found.device, found.gpu_layers, found.context) == ("cpu", 0, 4096)
 
 
 def test_a_model_too_big_for_the_card_is_split_or_refused() -> None:
-    memory = Memory(ram_free=9000, ram_total=16000, gpu_free=5800, gpu_total=6000)
-    plan = plan_engine(BIG, Settings(), memory)
-    assert plan.fits and plan.device == "split" and 0 < plan.gpu_layers < 40
-    plan = plan_engine(BIG, Settings(device="gpu"), memory)
-    assert not plan.fits and "graphics card" in (plan.problem or "")
-    nothing = Memory(ram_free=3000, ram_total=16000, gpu_free=300, gpu_total=6000)
-    assert not plan_engine(BIG, Settings(), nothing).fits
+    found = plan(BIG)
+    assert found.fits and found.device == "split" and 0 < found.gpu_layers < 40
+    found = plan(BIG, device="gpu")
+    assert not found.fits and "graphics card" in found.problem
+    assert not plan(BIG, LAPTOP | {"ram_free": 3000, "gpu_free": 300}).fits
 
 
 def test_a_length_past_the_models_limit_is_lowered() -> None:
-    short = Model("s.gguf", "s", 500 * MIB, ModelFacts("x", 4096, 20, 40000, False, True))
-    assert plan_engine(short, Settings(context=65536), LAPTOP).context == 4096
-    found = notes(Settings(context=65536), Situation(model=short))
+    short = {"file": "s.gguf", "name": "s", "size": 500 * MIB, "facts": {
+        "context": 4096, "layers": 20, "kv_bytes_per_token": 40000, "tools": False,
+        "thinking": True,
+    }}  # fmt: skip
+    assert plan(short, context=65536).context == 4096
+    found = notes(short, context=65536)
     assert any(n.setting == "context" and n.fix == {"context": 0} for n in found)
 
 
 def test_abilities_follow_the_model() -> None:
-    chosen = Settings(thinking=True)
-    assert abilities(chosen, Situation(model=SMALL)).thinking is False
-    plain = Model("p.gguf", "p", 1, ModelFacts("x", 4096, 20, 40000, tools=False, thinking=True))
-    able = abilities(chosen, Situation(model=plain))
+    assert abilities(SMALL, thinking=True).thinking is False
+    plain = SMALL | {"facts": FACTS | {"tools": False, "thinking": True}}
+    able = abilities(plain, thinking=True)
     assert (able.thinking, able.tools) == (True, False)
-    assert any("less reliable" in n.text for n in notes(chosen, Situation(model=plain)))
+    assert any("less reliable" in n.text for n in notes(plain, thinking=True))
 
 
 def test_the_context_the_engine_reports_wins() -> None:
-    plan = plan_engine(SMALL, Settings(), LAPTOP)
-    situation = Situation(model=SMALL, engine=plan, running_context=16384)
-    assert abilities(Settings(), situation).context == 16384
+    assert abilities(SMALL, 16384).context == 16384
 
 
 def test_every_fix_settles_its_note() -> None:
-    chosen = Settings(context=131072, device="gpu")
-    situation = Situation(model=SMALL, engine=plan_engine(SMALL, chosen, LAPTOP))
-    fixes = [n for n in notes(chosen, situation) if n.fix]
+    chosen: dict[str, Any] = {"context": 131072, "device": "gpu"}
+    fixes = [n for n in notes(SMALL, plan(SMALL, **chosen), **chosen) if n.fix]
     assert fixes
     for note in fixes:
-        assert note.fix
-        fixed = Settings.model_validate({**chosen.model_dump(), **note.fix})
-        again = notes(fixed, Situation(model=SMALL, engine=plan_engine(SMALL, fixed, LAPTOP)))
+        fixed = chosen | note.fix
+        again = notes(SMALL, plan(SMALL, **fixed), **fixed)
         assert note.text not in [n.text for n in again]
 
 
@@ -138,27 +148,31 @@ def write_model(path: Path, template: str) -> None:
 def test_a_model_file_says_what_it_can_do(tmp_path: Path) -> None:
     file = tmp_path / "tiny.gguf"
     write_model(file, "{% if tools %}{% endif %}{% if enable_thinking %}{% endif %}")
-    assert model_facts(file) == ModelFacts("tiny", 8192, 10, 10 * 8 * 64 * 4, True, True)
+    assert ask("model_facts", file) == {
+        "context": 8192, "layers": 10, "kv_bytes_per_token": 10 * 8 * 64 * 4, "tools": True,
+        "thinking": True,
+    }  # fmt: skip
     file.write_bytes(b"GGUF broken")
-    assert model_facts(file) is None
-    assert model_facts(tmp_path / "missing.gguf") is None
+    assert ask("model_facts", file) is None
+    assert ask("model_facts", tmp_path / "missing.gguf") is None
 
 
-def test_a_file_with_little_in_it_still_reads() -> None:
-    assert facts_from({}) == ModelFacts("", None, None, None, False, False)
+def test_a_file_with_little_in_it_still_reads(tmp_path: Path) -> None:
+    file = tmp_path / "bare.gguf"
+    file.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
+    assert ask("model_facts", file) == {
+        "context": None, "layers": None, "kv_bytes_per_token": None, "tools": False,
+        "thinking": False,
+    }  # fmt: skip
 
 
 def test_a_model_that_cannot_fit_says_so_where_it_is_chosen() -> None:
-    huge = Model("huge.gguf", "huge", 60_000 * MIB, FACTS)
-    situation = Situation(model=huge, engine=plan_engine(huge, Settings(), LAPTOP))
-    assert "model_file" in [n.setting for n in notes(Settings(), situation) if n.kind == "warning"]
+    huge = SMALL | {"file": "huge.gguf", "size": 60_000 * MIB}
+    found = notes(huge, plan(huge))
+    assert "model_file" in [n.setting for n in found if n.kind == "warning"]
 
 
-def test_the_models_folder_can_be_opened(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    opened: list[list[str]] = []
-    monkeypatch.setattr(engines.subprocess, "Popen", lambda args, **_: opened.append(args))
-    monkeypatch.setattr(engines.sys, "platform", "linux")
+def test_the_models_folder_can_be_opened(client: httpx2.Client, data_dir: Path) -> None:
     assert client.post("/api/engine/models/open").status_code == 204
-    assert opened == [["xdg-open", str(engines.models_dir())]] and engines.models_dir().is_dir()
+    models = data_dir / "models"
+    assert world.opened == [["xdg-open", str(models)]] and models.is_dir()

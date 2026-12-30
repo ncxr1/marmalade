@@ -4,12 +4,11 @@
 import subprocess
 import sys
 from collections.abc import Iterator
-from types import SimpleNamespace
 
+import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade import hardware, settings
+from tests.engine import ask, change, pretend
 
 REPORT = """<?xml version="1.0" ?>
 <!DOCTYPE nvidia_smi_log SYSTEM "nvsmi_device_v12.dtd">
@@ -48,21 +47,20 @@ def engine() -> Iterator[tuple[int, int]]:
     process.wait()
 
 
-def test_the_graphics_card_report_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hardware.shutil, "which", lambda _: "nvidia-smi")
-    monkeypatch.setattr(hardware.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=REPORT))
-    assert hardware.cards() == [hardware.Card("Some Card", 52, 973, 6144, {12: 4, 34: 956}, 4852)]
+def test_the_graphics_card_report_is_read() -> None:
+    assert ask("cards", REPORT) == [
+        {"name": "Some Card", "load": 52, "used": 973, "total": 6144, "free": 4852,
+         "processes": {"12": 4, "34": 956}}
+    ]  # fmt: skip
 
 
 def test_an_engine_on_this_computer_is_measured(
-    client: TestClient, engine: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+    client: httpx2.Client, engine: tuple[int, int]
 ) -> None:
     pid, port = engine
-    card = hardware.Card("Some Card", 10, 800, 6144, {pid: 500, 1: 300}, 5000)
-    monkeypatch.setattr(hardware, "cards", lambda: [card])
-    monkeypatch.setattr(hardware, "ram", lambda: (6000, 16000))
-    url = f"http://127.0.0.1:{port}/v1"
-    settings.change({"engine_source": "external", "engine_url": url})
+    card = {"name": "Some Card", "load": 10, "used": 800, "total": 6144, "free": 5000}
+    pretend(cards=[card | {"processes": {str(pid): 500, "1": 300}}], ram=[6000, 16000])
+    change(engine_source="external", engine_url=f"http://127.0.0.1:{port}/v1")
     reading = client.get("/api/hardware").json()
     assert reading["ram"] == {"used": 10000, "free": 6000, "total": 16000}
     assert reading["cards"][0]["free"] == 5000
@@ -70,8 +68,8 @@ def test_an_engine_on_this_computer_is_measured(
     assert reading["running"] and reading["engine_ram"] >= 60 and reading["away"] is None
 
 
-def test_a_model_run_online_holds_nothing_here(client: TestClient) -> None:
-    settings.change({"engine_source": "external", "engine_url": "https://api.example.com/v1"})
+def test_a_model_run_online_holds_nothing_here(client: httpx2.Client) -> None:
+    change(engine_source="external", engine_url="https://api.example.com/v1")
     reading = client.get("/api/hardware").json()
     assert (reading["running"], reading["engine_ram"], reading["away"]) == (
         False,

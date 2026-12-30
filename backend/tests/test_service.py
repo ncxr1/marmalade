@@ -1,26 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """An online service: its key, its models and what it is told. A small server stands in for it."""
 
-import asyncio
 import json
-import threading
 import time
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade import engine, engine_key, line, plan, secrets_store, settings, websearch, wire
-from marmalade.settings import Settings
-from marmalade.wire import Request, Target
-from tests.test_chat import new_conversation, read_events
+from tests.engine import (
+    Quiet,
+    Refused,
+    World,
+    ask,
+    change,
+    program,
+    serving,
+    settings,
+    talk,
+    waits,
+)
 
 KEY = "test-0123456789"
-MODELS = [
+MODELS: list[dict[str, Any]] = [
     {
         "id": "Big-One",
         "context_length": 100_000,
@@ -33,6 +38,7 @@ MODELS = [
 class Service:
     def __init__(self) -> None:
         self.url = ""
+        self.models = MODELS
         self.asked: list[dict[str, Any]] = []  # the chat requests it got
         self.lists = 0  # how often it was asked for its models
         self.busy = 0  # how many more requests it turns away
@@ -41,20 +47,12 @@ class Service:
 
 
 @pytest.fixture
-def service(client: TestClient) -> Iterator[Service]:
+def service() -> Iterator[Service]:
     state = Service()
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:
-            pass
-
+    class Handler(Quiet):
         def answer(self, status: int, body: str, kind: str = "application/json") -> None:
-            data = body.encode()
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.send(status, body.encode(), Content_Type=kind)
 
         def refused(self) -> bool:
             if self.headers.get("Authorization") == f"Bearer {KEY}":
@@ -66,10 +64,12 @@ def service(client: TestClient) -> Iterator[Service]:
             state.lists += 1
             if not self.refused():
                 found = self.path == "/v1/models"
-                self.answer(200 if found else 404, json.dumps({"data": MODELS}) if found else "{}")
+                self.answer(
+                    200 if found else 404, json.dumps({"data": state.models}) if found else "{}"
+                )
 
         def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = json.loads(self.body())
             if self.refused():
                 return
             if self.path.endswith("/web_search") and not body:
@@ -96,28 +96,38 @@ def service(client: TestClient) -> Iterator[Service]:
                 "text/event-stream",
             )
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    state.url = f"http://127.0.0.1:{server.server_port}/v1"
-    client.patch("/api/settings", json={"engine_source": "external", "engine_url": state.url})
-    yield state
-    server.shutdown()
-    server.server_close()
+    with serving(Handler) as url:
+        state.url = f"{url}/v1"
+        change(engine_source="external", engine_url=state.url)
+        yield state
 
 
-def ask(client: TestClient) -> dict[str, Any]:
-    chat = new_conversation(client)
-    reply = client.post(f"/api/conversations/{chat}/messages", json={"content": "Hi"})
-    return dict(read_events(reply.text))
+@pytest.fixture
+def far(service: Service, outside: World) -> Service:
+    """The same service, but on the internet, where it isn't asked for everything twice."""
+
+    def web(method: str, url: str, **more: Any) -> httpx2.Response:
+        base = service.url.removesuffix("/v1")
+        return httpx2.request(method, base + url.removeprefix("https://far.example"), **more)
+
+    outside.web = web
+    change(engine_url="https://far.example/v1")
+    ask("save_key", "https://far.example/v1", KEY)
+    return service
+
+
+def said() -> dict[str, Any]:
+    """What a chat gives back when it is asked something."""
+    return dict(talk("Hi", mode="chat")[0])
 
 
 def test_a_key_connects_and_is_never_shown(
-    client: TestClient, service: Service, data_dir: Path
+    client: httpx2.Client, service: Service, data_dir: Path
 ) -> None:
     before = client.get("/api/settings").json()
     assert not before["engine_key"] and before["engine"]["state"] == "stopped"
     assert "needs your key" in before["engine"]["error"]
-    assert "needs your key" in ask(client)["error"]["message"]
+    assert "needs your key" in said()["error"]["message"]
 
     saved = client.put("/api/engine/key", json={"key": f"  {KEY}\n"})
     after = saved.json()
@@ -134,105 +144,113 @@ def test_a_key_connects_and_is_never_shown(
 
 
 def test_the_chosen_model_is_used_with_its_own_abilities(
-    client: TestClient, service: Service
+    client: httpx2.Client, service: Service
 ) -> None:
     client.put("/api/engine/key", json={"key": KEY})
     none = client.patch("/api/settings", json={"thinking": True}).json()
     assert none["engine_model"] is None and none["engine"]["state"] == "running"
-    assert "Choose a model" in ask(client)["error"]["message"]
+    assert "Choose a model" in said()["error"]["message"]
     first = client.patch("/api/settings", json={"engine_model": "Big-One"}).json()
     assert first["engine_model"] == "Big-One" and first["engine"]["context"] == 100_000
     assert first["abilities"]["tools"] and first["abilities"]["thinking"]
     second = client.patch("/api/settings", json={"engine_model": "Plain-One"}).json()
     assert second["engine"]["model"] == "Plain-One"
     assert not second["abilities"]["tools"]
-    assert "done" in ask(client)
+    assert "done" in said()
     assert service.asked[-1]["model"] == "Plain-One"
 
 
-def test_a_busy_service_is_tried_again(
-    client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_busy_service_is_tried_again(client: httpx2.Client, service: Service) -> None:
     client.put("/api/engine/key", json={"key": KEY})
     client.patch("/api/settings", json={"engine_model": "Big-One"})
-    monkeypatch.setattr(engine, "BUSY_WAITS", (0.0, 0.0))
+    waits(model=(0, 0))
     service.busy = 2
-    assert "done" in ask(client)
+    assert "done" in said()
     service.busy = 3
-    assert "too many requests" in ask(client)["error"]["message"]
+    assert "too many requests" in said()["error"]["message"]
 
 
-def test_questions_wait_their_turn_when_a_service_only_takes_a_few(
-    service: Service, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(engine, "BUSY_WAITS", ())
-    monkeypatch.setattr(line, "LOOK", 0.01)
-    service.most = 2
-    asked = Request(Target(service.url, "Big-One", KEY), [], 0.3, None, 100, [], False)
+def test_questions_wait_their_turn_when_a_service_only_takes_a_few(far: Service) -> None:
+    waits(model=(), search=())
+    change(engine_model="Big-One", web_search=True)
+    online = {"engine_source": "external", "web_search": True}
+    address = "https://far.example/v1"
+    assert ask("services", online, address, KEY)[0] == "own"
+    far.most = 2
 
-    async def one() -> str:
-        return "".join([delta.content async for delta in engine.stream_chat(asked)])
+    def one(_: int) -> str:
+        return talk("Hi", mode="chat")[1][-1]["content"]
 
-    monkeypatch.setattr(websearch, "httpx2", httpx2)
-    monkeypatch.setattr(websearch, "is_local", lambda _: False)
-    online = Settings(engine_source="external", web_search=True)
-    own = websearch.services(online, asked.target)[0]
-    assert own.id == "own"
-    monkeypatch.setattr(websearch, "BUSY_WAITS", ())
+    def look(_: int) -> str:
+        return ask("search", online, address, KEY, "x", "own")[0][0].title
 
-    async def look() -> str:
-        found, _ = await asyncio.to_thread(websearch.search, [own], "x")
-        return found[0].title
-
-    async def all_at_once() -> list[str]:
-        return await asyncio.gather(*(one() for _ in range(5)), *(look() for _ in range(5)))
-
-    assert asyncio.run(all_at_once()) == ["Hello."] * 5 + ["A"] * 5
-    assert service.turned_down <= 12  # it learns how many go at once
+    with ThreadPoolExecutor(10) as pool:
+        answers, found = pool.map(one, range(5)), pool.map(look, range(5))
+        assert [*answers, *found] == ["Hello."] * 5 + ["A"] * 5
+    assert far.turned_down <= 12  # it learns how many go at once
 
 
-@pytest.mark.python_only
 def test_an_online_service_is_not_asked_every_few_seconds(
-    client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
+    client: httpx2.Client, far: Service
 ) -> None:
-    client.put("/api/engine/key", json={"key": KEY})
-    monkeypatch.setattr(engine, "is_local", lambda _: False)
-    service.lists = 0
+    client.get("/api/engine")
+    far.lists = 0
     for _ in range(5):
         assert client.get("/api/engine").json()["state"] == "running"
-    assert service.lists == 1
+    assert far.lists == 0
 
 
-def test_each_address_has_its_own_key(data_dir: Path) -> None:
-    engine_key.save("https://one.example/v1", KEY)
-    engine_key.save("https://two.example/v1", "second-key")
-    assert engine_key.load("https://one.example/v1") == KEY
-    assert engine_key.load("https://two.example/v1") == "second-key"
-    engine_key.remove("https://two.example/v1")
-    assert engine_key.load("https://one.example/v1") == KEY
-    engine_key.remove("https://one.example/v1")
-    assert engine_key.load("https://one.example/v1") is None
+def test_nobody_waits_for_a_service_that_answered_before(
+    client: httpx2.Client, far: Service, internet: str
+) -> None:
+    def length(app: httpx2.Client) -> int:
+        return app.get("/api/engine").json()["context"]
+
+    change(engine_model="Big-One")
+    assert length(client) == 100_000
+    # Marmalade is opened again, and the service has changed since.
+    far.models = [MODELS[0] | {"context_length": 200_000}]
+    with program(internet) as again:
+        assert length(again) == 100_000
+        for _ in range(100):
+            if length(again) != 100_000:
+                break
+            time.sleep(0.02)
+        assert length(again) == 200_000
+    # Another key is another question.
+    ask("save_key", "https://far.example/v1", "wrong")
+    assert "wasn't accepted" in client.get("/api/engine").json()["error"]
+
+
+ONE, TWO = "https://one.example/v1", "https://two.example/v1"
+
+
+def test_each_address_has_its_own_key() -> None:
+    ask("save_key", ONE, KEY)
+    ask("save_key", TWO, "second-key")
+    assert (ask("load_key", ONE), ask("load_key", TWO)) == (KEY, "second-key")
+    ask("remove_key", TWO)
+    assert ask("load_key", ONE) == KEY
+    ask("remove_key", ONE)
+    assert ask("load_key", ONE) is None
 
 
 def test_a_key_saved_before_there_could_be_several_still_works(data_dir: Path) -> None:
     old = json.dumps({"for": "https://one.example", "key": KEY})
-    secrets_store.put(engine_key.NAME, old)
-    assert engine_key.load("https://one.example/v1") == KEY
-    engine_key.save("https://two.example/v1", "second-key")
-    assert engine_key.load("https://one.example/v1") == KEY
+    (data_dir / "secrets.json").write_text(json.dumps({"engine-key": old}))
+    assert ask("load_key", ONE) == KEY
+    ask("save_key", TWO, "second-key")
+    assert ask("load_key", ONE) == KEY
 
 
 def test_an_address_saved_by_an_older_version_is_remembered_too(data_dir: Path) -> None:
     old = {"engine_url": "https://one.example/v1", "engine_model": "a"}
     (data_dir / "settings.json").write_text(json.dumps(old))
-    assert settings.change({"engine_url": "https://two.example/v1"}).engine_model is None
-    assert settings.change({"engine_url": "https://one.example/v1"}).engine_model == "a"
+    assert change(engine_url=TWO)["settings"]["engine_model"] is None
+    assert change(engine_url=ONE)["settings"]["engine_model"] == "a"
 
 
-def test_each_address_remembers_its_model(client: TestClient) -> None:
-    def change(**patch: str) -> Any:
-        return client.patch("/api/settings", json=patch).json()
-
+def test_each_address_remembers_its_model() -> None:
     change(engine_source="external", engine_url="http://127.0.0.1:9/v1", engine_model="a")
     second = change(engine_url="http://localhost:9/v1")
     assert second["settings"]["engine_model"] is None
@@ -253,33 +271,26 @@ def test_each_address_remembers_its_model(client: TestClient) -> None:
     ],
 )
 def test_an_address_can_be_typed_loosely(typed: str, address: str) -> None:
-    assert Settings.model_validate({"engine_url": typed}).engine_url == address
+    change(engine_url=typed)
+    assert settings().engine_url == address
 
 
-def test_a_key_stays_with_its_address(data_dir: Path) -> None:
-    engine_key.save("https://one.example/v1", KEY)
-    assert engine_key.load("https://one.example/v2") == KEY
-    for other in ("https://two.example/v1", "http://one.example/v1", "https://one.example:8443/v1"):
-        assert engine_key.load(other) is None
-    with pytest.raises(engine_key.KeyProblem, match="https"):
-        engine_key.save("http://one.example/v1", KEY)
+def test_a_key_stays_with_its_address() -> None:
+    ask("save_key", ONE, KEY)
+    assert ask("load_key", "https://one.example/v2") == KEY
+    for other in (TWO, "http://one.example/v1", "https://one.example:8443/v1"):
+        assert ask("load_key", other) is None
+    with pytest.raises(Refused, match="https"):
+        ask("save_key", "http://one.example/v1", KEY)
     for bad in ("", "two words", "é" * 20, "x" * 501):
-        with pytest.raises(engine_key.KeyProblem):
-            engine_key.save("https://one.example/v1", bad)
-    assert KEY not in repr(wire.Target("https://one.example/v1", None, KEY))
+        with pytest.raises(Refused):
+            ask("save_key", ONE, bad)
 
 
-def test_the_assistant_only_says_it_is_private_when_it_is(client: TestClient) -> None:
-    from contextlib import closing
+def test_the_assistant_only_says_it_is_private_when_it_is() -> None:
+    def told() -> list[str]:
+        return [ask("prompt", finance, "", {}, [], 0) for finance in (False, True)]
 
-    from marmalade.db import connect
-    from marmalade.money.accounts import today
-    from marmalade.prompts import system_prompt
-
-    online = Settings(engine_source="external", engine_url="https://one.example/v1")
-    can = plan.abilities(online, plan.Situation())
-    for mode in ("chat", "finance"):
-        with closing(connect()) as conn:
-            away = system_prompt(conn, mode, "", online, can, today())
-            home = system_prompt(conn, mode, "", settings.load(), can, today())
-        assert "run privately" in home and "run privately" not in away
+    assert all("run privately" in text for text in told())
+    change(engine_source="external", engine_url=ONE)
+    assert not any("run privately" in text for text in told())

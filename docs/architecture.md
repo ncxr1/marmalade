@@ -25,8 +25,6 @@ Unless you choose an online model, everything runs on your machine. Nothing list
 
 **Helper.** Yahoo Finance's figures and the box for the model's programs have no good C++ version, so a small Python program does those (`backend/marmalade/helper.py`). It starts when something needs it and ends after five minutes without work.
 
-**The Python backend.** The backend was first written in Python, and `backend/marmalade/` still has it, to check the C++ one against. The same tests run on both, and `test_native.py` compares them answer by answer. The app only uses the helper from it.
-
 **On Android.** The same app without the helper, so it has no portfolio, market data or local models. `android/build.py` builds it.
 
 **Engine.** The program that runs the model. Marmalade starts and stops llama.cpp (`llama-server`) itself. It reads the model file and the free memory to decide how much goes on the graphics card and how long a conversation can be. Strata, or anything else with an OpenAI-compatible API, works too when you start it yourself and give its address. So does an online service, with a key and a choice of its models. Only one engine runs at a time, because a 6 GB graphics card can't hold two.
@@ -62,8 +60,8 @@ Unless you choose an online model, everything runs on your machine. Nothing list
 | `native/` | The window and its tests |
 | `native/engine/` | The backend |
 | `native/reader/` | Reads documents, in Rust |
-| `backend/marmalade/` | The Python helper, and the first backend |
-| `backend/tests/` | Tests for both backends |
+| `backend/marmalade/` | The Python helper |
+| `backend/tests/` | Tests for the backend and the helper |
 | `android/` | The Android build |
 | `assets/` | The logo and the font |
 | `docs/` | This page and the privacy principles |

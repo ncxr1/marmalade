@@ -4,20 +4,25 @@ show their thoughts and their lookups in their own way."""
 
 import json
 import re
-import threading
 from collections.abc import Callable, Iterator
-from contextlib import closing
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import asdict
 from typing import Any
 
+import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
-from marmalade.db import connect
-from marmalade.engine import parse_models
-from marmalade.money import sample
-from marmalade.wire import Delta, Reader, ToolPart, parse_chunk, written_calls
-from tests.test_chat import read_events
+from tests.engine import (
+    Delta,
+    Quiet,
+    Row,
+    ToolPart,
+    ask,
+    change,
+    new_chat,
+    read_events,
+    serving,
+    talk,
+)
 
 Body = dict[str, Any]
 Rule = Callable[[Body], tuple[int, Any] | None]  # why a service turns a request down, if it does
@@ -129,20 +134,12 @@ class Service:
 
 
 @pytest.fixture
-def service(client: TestClient) -> Iterator[Service]:
+def service() -> Iterator[Service]:
     state = Service()
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:
-            pass
-
+    class Handler(Quiet):
         def answer(self, status: int, body: str, kind: str = "application/json") -> None:
-            data = body.encode()
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.send(status, body.encode(), Content_Type=kind)
 
         def stream(self, *chunks: Any) -> None:
             lines = [f"data: {json.dumps(chunk)}\n\n" for chunk in chunks]
@@ -155,7 +152,7 @@ def service(client: TestClient) -> Iterator[Service]:
                 self.answer(404, "{}")
 
         def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = json.loads(self.body())
             refusal = state.rule(body)
             size = len(json.dumps(body["messages"]))
             if not refusal and state.longest and size > state.longest:
@@ -187,25 +184,20 @@ def service(client: TestClient) -> Iterator[Service]:
             else:
                 self.stream(say("Hello."))
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_port}/v1"
-    client.patch("/api/settings", json={"engine_source": "external", "engine_url": url})
-    yield state
-    server.shutdown()
-    server.server_close()
+    with serving(Handler) as url:
+        change(engine_source="external", engine_url=f"{url}/v1")
+        yield state
 
 
 def say(text: str) -> Body:
     return {"choices": [{"delta": {"content": text}}]}
 
 
-def ask(client: TestClient, *questions: str, mode: str = "finance") -> list[Any]:
-    chat = client.post("/api/conversations", json={"mode": mode}).json()["id"]
+def say_all(*questions: str, mode: str = "finance") -> list[Any]:
+    chat = new_chat(mode=mode)
     events: list[Any] = []
     for question in questions:
-        reply = client.post(f"/api/conversations/{chat}/messages", json={"content": question})
-        events = [e for e in read_events(reply.text) if e[0] != "status"]
+        events, _ = talk(question, chat=chat)
         assert "error" not in dict(events), events
     return events
 
@@ -213,12 +205,10 @@ def ask(client: TestClient, *questions: str, mode: str = "finance") -> list[Any]
 @pytest.mark.parametrize("in_stream", [False, True], ids=["refused", "refused-in-stream"])
 @pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.__name__)
 def test_every_kind_of_service_gets_a_question_it_takes(
-    client: TestClient, service: Service, rule: Rule, in_stream: bool
+    money: None, service: Service, rule: Rule, in_stream: bool
 ) -> None:
-    with closing(connect()) as conn:
-        sample.load(conn)
     service.rule, service.in_stream = rule, in_stream
-    events = ask(client, "What is twice twenty-one?", "And again, twice twenty-one?")
+    events = say_all("What is twice twenty-one?", "And again, twice twenty-one?")
     steps = [data for name, data in events if name == "step" and "ok" in data]
     assert [s["result"] for s in steps] == ["= 42"]
     written = "".join(data["content"] for name, data in events if name == "delta")
@@ -226,20 +216,20 @@ def test_every_kind_of_service_gets_a_question_it_takes(
 
     # What it takes is remembered, so the next chat isn't turned down first.
     refused = service.refused
-    ask(client, "Once more, twice twenty-one?")
+    say_all("Once more, twice twenty-one?")
     assert service.refused == refused
-    assert ask(client, "Hi", mode="chat")
+    assert say_all("Hi", mode="chat")
 
 
-def test_what_came_with_a_call_goes_back_with_it(client: TestClient, service: Service) -> None:
-    ask(client, "What is twice twenty-one?")
+def test_what_came_with_a_call_goes_back_with_it(service: Service) -> None:
+    say_all("What is twice twenty-one?")
     asked = service.taken[1]["messages"][2]
     assert asked["tool_calls"][0]["extra_content"] == {"signature": "abc"}
     assert asked["reasoning_content"] == "Hmm."
 
 
 def test_a_chat_that_is_too_long_is_shortened_and_the_length_remembered(
-    client: TestClient, service: Service
+    client: httpx2.Client, service: Service
 ) -> None:
     chat = client.post("/api/conversations").json()["id"]
     url = f"/api/conversations/{chat}/messages"
@@ -260,17 +250,18 @@ def test_a_chat_that_is_too_long_is_shortened_and_the_length_remembered(
 
 
 def test_a_service_without_a_list_uses_the_name_that_is_typed(
-    client: TestClient, service: Service
+    client: httpx2.Client, service: Service
 ) -> None:
     service.models = None
     found = client.patch("/api/settings", json={"engine_model": "typed-model"}).json()
     assert found["engine"] | {"state": "running", "model": "typed-model"} == found["engine"]
-    ask(client, "Hi", mode="chat")
+    say_all("Hi", mode="chat")
     assert service.taken[-1]["model"] == "typed-model"
 
 
 def test_model_lists_are_read_the_way_each_service_writes_them() -> None:
-    offers = parse_models(
+    offers = ask(
+        "parse_models",
         [
             {"id": "a", "context_window": 1000, "supported_parameters": ["tools", "temperature"]},
             {"id": "org/b", "max_model_len": 2000, "capabilities": ["completion", "thinking"]},
@@ -284,7 +275,7 @@ def test_model_lists_are_read_the_way_each_service_writes_them() -> None:
             {"id": "e", "architecture": {"output_modalities": ["image"]}},
             {"id": "f", "capabilities": {"completion_chat": False}},
             {"id": "g"},
-        ]
+        ],
     )
     assert [(o.name, o.context, o.tools, o.thinking) for o in offers] == [
         ("a", 1000, True, False),
@@ -314,12 +305,12 @@ WRITTEN = {
 }
 
 
-def read(text: str, size: int, names: set[str]) -> tuple[str, str, list[ToolPart]]:
+def read(text: str, size: int, names: list[str]) -> tuple[str, str, list[Row]]:
     """What comes out when the text streams in pieces of this size: answer, thoughts, calls."""
-    reader, content, thoughts = Reader(names), "", ""
-    calls: list[ToolPart] = []
-    pieces = [Delta(content=text[at : at + size]) for at in range(0, len(text), size)]
-    for delta in [d for piece in pieces for d in reader.read(piece)] + list(reader.end()):
+    pieces = [asdict(Delta(content=text[at : at + size])) for at in range(0, len(text), size)]
+    content, thoughts = "", ""
+    calls: list[Row] = []
+    for delta in ask("read", names, pieces, True):
         if delta.thought:
             thoughts, content = thoughts + content, ""
         content += delta.content
@@ -332,7 +323,7 @@ def read(text: str, size: int, names: set[str]) -> tuple[str, str, list[ToolPart
 @pytest.mark.parametrize("written", WRITTEN.values(), ids=WRITTEN.keys())
 def test_a_call_is_understood_however_it_is_written(written: str, size: int) -> None:
     for before in ("", "<think>Let me see.</think>\n\n"):
-        content, thoughts, calls = read(before + written, size, {"calculate"})
+        content, thoughts, calls = read(before + written, size, ["calculate"])
         assert content.strip() == "" and thoughts == ("Let me see." if before else "")
         assert [(c.name, json.loads(c.arguments)) for c in calls] == [
             ("calculate", {"expression": "1+1"})
@@ -350,7 +341,7 @@ def test_a_call_is_understood_however_it_is_written(written: str, size: int) -> 
     ],
 )
 def test_thoughts_are_kept_out_of_the_answer(text: str, size: int) -> None:
-    assert read(text, size, {"calculate"}) == ("Yes.", "Hmm, 1 < 2.", [])
+    assert read(text, size, ["calculate"]) == ("Yes.", "Hmm, 1 < 2.", [])
 
 
 @pytest.mark.parametrize("size", [1, 5, 1000])
@@ -365,16 +356,14 @@ def test_thoughts_are_kept_out_of_the_answer(text: str, size: int) -> None:
     ],
 )
 def test_ordinary_text_is_left_alone(text: str, size: int) -> None:
-    assert read(text, size, {"calculate"}) == (text, "", [])
-    assert read(CALL, size, set()) == (CALL, "", [])  # nothing was offered, so it is just text
+    assert read(text, size, ["calculate"]) == (text, "", [])
+    assert read(CALL, size, []) == (CALL, "", [])  # nothing was offered, so it is just text
 
 
 def test_several_calls_are_told_apart() -> None:
     def numbers(*parts: ToolPart) -> list[int]:
-        reader = Reader(set())
-        return [
-            p.index for part in parts for d in reader.read(Delta(tools=[part])) for p in d.tools
-        ]
+        found = ask("read", [], [asdict(Delta(tools=[part])) for part in parts], False)
+        return [part.index for delta in found for part in delta.tools]
 
     assert numbers(ToolPart(0, "a", "x"), ToolPart(0, "", "", "{}"), ToolPart(1, "b", "y")) == [
         0,
@@ -384,18 +373,19 @@ def test_several_calls_are_told_apart() -> None:
     assert numbers(ToolPart(0, "a", "x", "{}"), ToolPart(0, "b", "y", "{}")) == [0, 1]
     assert numbers(ToolPart(-1, "a", "x", "{}"), ToolPart(-1, "b", "y", "{}")) == [0, 1]
     assert numbers(ToolPart(0, "a", "x"), ToolPart(0, "z", "", "{}")) == [0, 0]
-    two = written_calls(f"<tool_call>{CALL}</tool_call><tool_call>{CALL}</tool_call>", set())
-    assert [c.index for c in two] == [0, 1]
+    two = f"<tool_call>{CALL}</tool_call><tool_call>{CALL}</tool_call>"
+    assert [c.index for c in ask("written_calls", two, [])] == [0, 1]
 
 
 def test_answers_in_parts_or_all_at_once_are_read() -> None:
+    def parsed(**choice: Any) -> Row:
+        return ask("parse_chunk", json.dumps({"choices": [choice]}))
+
     parts = [{"type": "thinking", "thinking": [{"type": "text", "text": "Hm"}]}, {"text": "Yes"}]
-    assert parse_chunk(json.dumps({"choices": [{"delta": {"content": parts}}]})) == Delta(
-        content="Yes", reasoning="Hm"
-    )
-    whole = {"choices": [{"message": {"content": "Yes", "tool_calls": None}}]}
-    assert parse_chunk(json.dumps(whole)) == Delta(content="Yes")
+    found = parsed(delta={"content": parts})
+    assert (found.content, found.reasoning) == ("Yes", "Hm")
+    found = parsed(message={"content": "Yes", "tool_calls": None})
+    assert (found.content, found.tools) == ("Yes", [])
     given = {"function": {"name": "x", "arguments": {"a": 1}}}
-    found = parse_chunk(json.dumps({"choices": [{"delta": {"tool_calls": [given]}}]}))
-    assert found and json.loads(found.tools[0].arguments) == {"a": 1}
-    assert parse_chunk("not json") is None
+    assert json.loads(parsed(delta={"tool_calls": [given]}).tools[0].arguments) == {"a": 1}
+    assert ask("parse_chunk", "not json") is None
