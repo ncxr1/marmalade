@@ -4,85 +4,44 @@
 
 <p align="center"><b>Your money, smarter.</b></p>
 
-An AI chat app built for finance, from everyday budgeting to investment research. It runs on your own computer, with a local model or an online one you choose, and keeps your financial data encrypted on your machine.
+<p align="center"><img src="assets/screenshot.png" alt="The Money page, with sample data" width="800"></p>
 
-> **Status: early development.** Chat, finance mode, SimpleFIN and the Money and Portfolio pages work. See [what's built and what isn't](#status).
+An AI chat app for your finances. It runs on your computer and keeps your data encrypted.
 
-## What it does
+> **v1.0.0-alpha.** Expect rough edges.
 
-- **Chats with the model you pick.** Marmalade starts [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, works out what fits in your memory, and stops it when you like. You can also point it at an engine you run yourself, such as [Strata](https://github.com/Niko1221/Strata), or at any online service with an OpenAI-compatible address. It works out how each model likes to be asked, so none of them needs special settings.
-- **Shows what a model costs.** Settings, Hardware has live meters for memory, graphics memory and graphics load, with the model engine's share. Graphics readings need an NVIDIA card.
-- **Knows your money.** Connect your banks and brokerages through [SimpleFIN](https://beta-bridge.simplefin.org/), which can only read. You get net worth, spending by category, budgets, recurring payments and every transaction. When a lender won't connect or a payment is missing, add it by hand.
-- **Follows your investments.** Holdings, gains, how concentrated you are, and your own return against the market. Prices are only fetched again when [Time Regulator](https://github.com/appliedhorology/time-regulator-mcp) says the market has been open. Click a holding for its price history and key figures. You can type in holdings your brokerage doesn't share.
-- **Answers from your data.** In Finance mode the model looks things up with tools: your accounts, read-only SQL, charts, an exact calculator and, if you turn it on, market data. You can open every step to see what it ran.
-- **Searches the web.** Uses your online model's own search if it has one, then TinyFish, Exa or Tavily with your key, then Exa's free one. A Firecrawl key adds filings, earnings calls and economic data.
-- **Researches.** With Research on, it splits a question into parts, looks into them side by side, goes back for what is missing and writes a report with a PDF.
-- **Spaces.** Chats about one thing, with shared instructions and files (PDF, Office, CSV, text). Install `poppler-utils` for better PDF tables.
-- **Checks its figures.** An answer that quotes amounts without looking anything up is sent back to look them up. Whatever still can't be traced is pointed out.
+## Features
 
-What Marmalade promises about your data is on one page: [Privacy principles](docs/privacy.md). How the pieces fit is in [Architecture](docs/architecture.md).
+- **Any model:** local or online
+- **Money:** spending, budgets and bills
+- **Portfolio:** holdings and gains
+- **Bank sync:** [SimpleFIN](https://beta-bridge.simplefin.org/), or OFX, QFX and CSV files
+- **Finance mode:** answers from your own accounts
+- **Research:** reports with PDF export
+- **Web search**
+- **Spaces:** keep related chats and files together
 
 ## Install
 
-The recommended way will be the ready-made app: an `.exe` for Windows and an `.AppImage` for Linux. They aren't out yet, so for now you build it from source.
-
-### Build from source
-
-You need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs/) and Qt 6.8. It has been developed and tested on Debian Linux, where Qt is:
+No ready-made app yet. To build it you need [git](https://git-scm.com/), [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs/) and Qt 6.8. On Debian:
 
 ```bash
 sudo apt install cmake g++ ninja-build libssl-dev qt6-declarative-dev qt6-svg-plugins qml6-module-qtquick-controls qml6-module-qtquick-dialogs
-```
-
-Then:
-
-```bash
 git clone https://github.com/ncxr1/marmalade.git
 cd marmalade
 ./app install
 ```
 
-This builds Marmalade and adds it to your app menu and desktop. It stops when you close its window.
+## Use
 
-## Use it
+- **Online model:** Settings, Model, Somewhere else. Add the address and your key.
+- **Local model:** in `~/.local/share/marmalade`, unpack [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) into `engines/llama.cpp/` and put a GGUF model in `models/`.
+- **Just looking:** open Money and choose the sample data.
 
-For an online model, open Settings, Model, and choose Somewhere else. Fill in the address of the service, paste your key and pick a model. Each address keeps its own key and model, so you can switch between them.
+## Planned
 
-To run a model on your own computer you need two things in `~/.local/share/marmalade`: a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) unpacked in `engines/llama.cpp/`, and a GGUF model in `models/`. Choose the model at the top of the chat and it loads with your first message. For Finance mode, pick a model that can use tools. Others are told to write their lookups out as text, which is less reliable; the menu says which ones those are.
+- Ready-made `.exe`, `.AppImage` and APK
+- Downloading models inside the app
+- Saving charts to a page
 
-To look around without connecting a bank, open Money and choose the sample data.
-
-| Command | What it does |
-| --- | --- |
-| `./app` | Builds what changed and opens Marmalade. |
-| `./check` | Runs every lint, type check and test. |
-
-## Status
-
-| Piece | State |
-| --- | --- |
-| Streaming chat with saved, searchable conversations | Built |
-| Settings that follow the model, memory and engine | Built |
-| Engine manager for llama.cpp | Built |
-| Strata and other engines, started by you | Built |
-| Online models, with your own key | Built |
-| Hardware meters (memory and NVIDIA graphics card) | Built |
-| Encrypted database, key in the system keyring | Built |
-| SimpleFIN | Built |
-| File import (OFX, QFX, CSV) | Built |
-| Money page: spending, budgets, recurring payments, transactions | Built |
-| Portfolio page: holdings, gains, performance | Built |
-| Finance mode: tools, tables, charts, figure checks | Built |
-| Web search | Built |
-| Spaces, with instructions and files | Built |
-| Ready-made `.exe`, `.AppImage`, and APK | Planned |
-| Downloading engines and models from inside the app | Planned |
-| Saving charts to a page | Planned |
-
-## Contributing
-
-Please read [CONTRIBUTING.md](CONTRIBUTING.md). The project is at an early stage, so open an issue before sending a pull request.
-
-## License
-
-[AGPL-3.0-or-later](LICENSE). If you run a modified version of Marmalade as a service for other people, the AGPL requires you to offer them your source code.
+[Privacy principles](docs/privacy.md) · [Contributing](CONTRIBUTING.md) · [AGPL-3.0-or-later](LICENSE)
