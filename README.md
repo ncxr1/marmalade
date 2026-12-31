@@ -75,7 +75,7 @@ To look around without connecting a bank, open Money and choose the sample data.
 | Finance mode: tools, tables, charts, figure checks | Built |
 | Web search | Built |
 | Spaces, with instructions and files | Built |
-| Ready-made `.exe` and `.AppImage` | Planned |
+| Ready-made `.exe`, `.AppImage`, and APK | Planned |
 | Downloading engines and models from inside the app | Planned |
 | Saving charts to a page | Planned |
 
